@@ -403,6 +403,25 @@ function sheetFrame(doc, st, nStrings, logo) {
  *         ground0 / grounds: the sheet's rack's grounding point and the further racks' (sheetMergeRacks)}
  * Returns the placement (scale, transform) used.
  */
+/** Drops cable routes moved by hand whose cable now joins other ports: an edit is saved under
+    the cable's name ("S1 M16→M17 power"), and after the modules are numbered again the same
+    name can belong to modules elsewhere. An edit keeps its two ends on the ports, so it is
+    kept only while both ends still lie within `tol` drawing units of the planned ends.
+    Returns the names of the routes dropped. */
+function sheetDropStaleEdits(edits, W, tol) {
+  const gone = [];
+  if (!edits || !edits.cables || !W) return gone;
+  const planned = new Map(W.cables.map(c => [c.id, c.pts]));
+  const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= tol;
+  for (const id of Object.keys(edits.cables)) {
+    const e = edits.cables[id], c = planned.get(id);
+    if (!c) continue;                                   // a cable not in this plan: left alone
+    const ok = e && e.length >= 2 && near(e[0], c[0]) && near(e[e.length - 1], c[c.length - 1]);
+    if (!ok) { delete edits.cables[id]; if (edits.kinds) delete edits.kinds[id]; gone.push(id); }
+  }
+  return gone;
+}
+
 function sheetDraw(doc, model) {
   const st = model.settings;
   const u = model.unit > 0 ? model.unit : 1;
@@ -411,6 +430,7 @@ function sheetDraw(doc, model) {
   st.fields.scaleText = 'NTS';
   const W = model.wiring;
   const E = st.edits;
+  sheetDropStaleEdits(E, W, 30 * u);
   const ia = !!model.interactive;
   /* this sheet of the rack: its strings are wired here, the others are fenced */
   const pages = sheetPagesOf(st, W), page = Math.min(pages.count, Math.max(1, model.page || 1));

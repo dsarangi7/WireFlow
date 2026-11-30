@@ -8,7 +8,7 @@ const zlib = require('zlib');
 const ROOT = path.resolve(__dirname, '..');
 const src = f => fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
 const L = new Function(src('pdf.js') + src('sheet.js') + src('cadwire.js') + src('cad.js') +
-  '\nreturn { sheetMergeRacks, sheetUnit, pdfDoc, pdfTextWidth, sheetSettings, sheetDraw, sheetPdf, sheetSvgTarget, sheetPlace, sheetGroundPoint, cadWirePlan, cadWireSave, cadParseDxf, cadFlatten };')();
+  '\nreturn { sheetMergeRacks, sheetUnit, sheetDropStaleEdits, pdfDoc, pdfTextWidth, sheetSettings, sheetDraw, sheetPdf, sheetSvgTarget, sheetPlace, sheetGroundPoint, cadWirePlan, cadWireSave, cadParseDxf, cadFlatten };')();
 
 let passed = 0; const failed = [];
 function ok(name, cond, info) { if (cond) passed++; else failed.push(name + (info ? '  [' + info + ']' : '')); console.log((cond ? 'PASS  ' : 'FAIL  ') + name + (info ? '  [' + info + ']' : '')); }
@@ -84,12 +84,13 @@ function checkPdf(bytes) {
 
   /* edits move a cable and a label */
   const cab = wiring.cables.find(c => c.pts.length > 3 && !c.curve);
-  const moved = cab.pts.map(p => [p[0] + 50, p[1]]);
+  /* an edit keeps the cable's ends on their ports and moves the run between them */
+  const moved = cab.pts.map((p, i) => i === 0 || i === cab.pts.length - 1 ? p.slice() : [p[0] + 50, p[1]]);
   const st3 = L.sheetSettings({ edits: { cables: { [cab.id]: moved }, labels: { [wiring.strings[0].labels[0].id]: [3000, 1000] } } }, 'x');
   const svg3 = L.sheetSvgTarget();
   const P3 = L.sheetDraw(svg3, { bounds: bounds, jbs: jbs, wiring: wiring, settings: st3, interactive: true });
-  const firstX = P3.X(moved[0][0]).toFixed(3).replace(/\.?0+$/, '');
-  ok('edits: an edited cable is drawn on its new route', svg3.svg().includes(`points="${firstX},`), firstX);
+  const midX = P3.X(moved[1][0]).toFixed(3).replace(/\.?0+$/, '');
+  ok('edits: an edited cable is drawn on its new route', svg3.svg().includes(` ${midX},`) || svg3.svg().includes(`"${midX},`), midX);
 
   /* full PDF without the rack linework (fast) */
   const pdf = await L.sheetPdf({ bounds: bounds, jbs: jbs, wiring: wiring, settings: st, flat: { polylines: [], circles: [], texts: [] } });

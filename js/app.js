@@ -3217,6 +3217,11 @@ async function renderSheetPage(id) {
      the crossing check and cable lengths all work in real millimetres */
   const unit = sheetUnit(cad.components);
   CADW_K = unit;
+  /* routes moved by hand before the modules were numbered again: dropped, back to the plan */
+  {
+    const gone = sheetDropStaleEdits(st.edits, wiring, 30 * unit);
+    if (gone.length) setTimeout(() => toast(`The wiring changed since ${gone.length === 1 ? 'this cable was' : 'these cables were'} moved on the sheet, so ${gone.length === 1 ? 'it is' : 'they are'} back on the planned route: ${gone.join(', ')}.`), 300);
+  }
   const model = () => ({ flat: flat, bounds: flat.bounds, jbs: jbs, parts: parts, wiring: wiring, settings: st, logo: logo, unit: unit, components: sheetComps, grounds: grounds, ground0: ground0 });
   let zoom = 1, P = null, rackKey = '';
   const save = async () => {
