@@ -3184,11 +3184,27 @@ async function renderSheetPage(id, copy) {
             <h3>On the sheet</h3>
             <label class="cad-wire-show"><input type="checkbox" id="sh-plugs" ${st.plugs ? 'checked' : ''}> Customer power plugs A / B (Note 2) on every junction box</label>
             <label class="sh-field" title="The title block always says SCALE: NTS; this only sets how large the rack is drawn on the A3 sheet"><span>Rack size on sheet</span><select id="sh-scale"><option value="auto">Fit the sheet</option>${SHEET_SCALES.map(v => `<option value="${v}" ${String(F.scale) === String(v) ? 'selected' : ''}>1:${v}</option>`).join('')}</select></label>
+            <div class="ed-add"><button class="btn btn-ghost btn-sm" data-sh-tool="rack" title="Drag on the sheet to move the whole rack with its wiring and labels (when a larger size pushes part of it off the drawing area)">Move the rack</button>
+              <button class="btn btn-ghost btn-sm" id="sh-rack-centre" title="Put the rack back in the middle of the drawing area">Centre the rack</button></div>
             <p class="muted small"><b>Look closely:</b> the <b>mouse wheel</b> zooms in where the pointer is (or + / −, 0 fits the sheet) · drag the paper to move around · click a crossing in the list to zoom to it.</p>
             <p class="muted small"><b>Edit the wiring:</b> <b>double-click</b> any cable (power or communication) to send it <b>another way</b> (each way shows its length and crossings) or to draw it <b>straight</b>, <b>bent</b> or <b>curved</b> ·<b>pull a cable</b>: across a section to move it, along a section to move the next bend (so it takes a new bend round a port), near a terminal to step it aside (a short stub stays in the terminal) · drag a curved cable sideways to change its curve · <b>Shift + double-click</b> a bent cable to add a bend there · <b>right-click</b> a cable to put it back as planned. Labels, the Note 2 label and the grounding-point label can be dragged too.</p>
             <p class="small" id="sh-cross" role="status"></p>
             <ul class="sh-xlist" id="sh-xlist"></ul>
+            <button class="btn btn-ghost btn-sm" id="sh-undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
             <button class="btn btn-ghost btn-sm" id="sh-reset">Undo all moves</button>
+          </section>
+          <section>
+            <h3>Notes and labels</h3>
+            <p class="muted small"><b>Click</b> a note, legend line, SSC / MSM / rack name, module label, Note 2 or the grounding-point label to change its words or take it off the sheet (<b>Delete</b> key). A new line in the words starts a new note line.</p>
+            <div id="sh-sel"><p class="muted small">Nothing selected.</p></div>
+            <h4>Add to this sheet</h4>
+            <div class="ed-add">
+              <button class="btn btn-ghost btn-sm" data-sh-add="text">Text</button>
+              <button class="btn btn-ghost btn-sm" data-sh-tool="box" title="Drag on the sheet to draw a dashed box">Box</button>
+              <button class="btn btn-ghost btn-sm" data-sh-tool="line" title="Drag on the sheet to draw a line (Shift keeps it straight across or down)">Line</button>
+            </div>
+            <p class="muted small" id="sh-tool-hint"></p>
+            <div id="sh-hidden"></div>
           </section>
           <section>
             <h3>Copies of this sheet</h3>
@@ -3537,7 +3553,7 @@ async function renderSheetPage(id, copy) {
     F.revs.push({ rev: String((+last.rev || 0) + 1), date: sheetDefaults().revs[0].date, desn: last.desn || '', dran: last.dran || '', chkd: last.chkd || '', states: '', notes: '' });
     bindRevs(); render(); save();
   };
-  $('sh-reset').onclick = () => { st.edits = { cables: {}, labels: {}, kinds: {}, ground: null, plugLabel: null }; render(); save(); say('All moves undone.'); };
+  $('sh-reset').onclick = () => { remember(); st.edits = { cables: {}, labels: {}, kinds: {}, ground: null, plugLabel: null, texts: st.edits.texts || {}, hidden: st.edits.hidden || {}, added: st.edits.added || [] }; render(); save(); say('All moves undone (changed words and added items are kept).'); };
   /* after an edit: tell the engineer straight away when it adds a power crossing */
   const afterEdit = (what, id) => {
     render(); save();
@@ -3593,6 +3609,113 @@ async function renderSheetPage(id, copy) {
     return [a, [x, a[1]], [x, b[1]], b];
   };
 
+  /* ---- notes and labels: change the words, take them off, add text / boxes / lines ---- */
+  const history = [];
+  const remember = () => { history.push(JSON.stringify({ edits: st.edits, notes: st.pages.notes || {} })); if (history.length > 200) history.shift(); $('sh-undo').disabled = false; };
+  const undo = () => {
+    const h = history.pop();
+    if (!h) return;
+    const o = JSON.parse(h); st.edits = o.edits; st.pages.notes = o.notes;
+    $('sh-undo').disabled = !history.length;
+    if (shSel && !itemExists(shSel)) shSel = null;
+    render(); save(); showShSel(); say('Undone.');
+  };
+  $('sh-undo').onclick = undo;
+  let shSel = null, shTool = null;
+  const DEFAULT_WORDS = { notes: SHEET_NOTE_TEXT, ground: 'Grounding Point\n(Note1)', note2: 'Note 2' };
+  const addedOf = id => (st.edits.added || []).find(a => a.id === id);
+  const itemExists = id => !!addedOf(id) || !!$('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`) || !!(st.edits.hidden || {})[id];
+  const nameOf = id => id === 'notes' ? 'Notes' : id === 'ground' ? 'Grounding Point label' : id === 'note2' ? 'Note 2 label'
+    : /^legend:/.test(id) ? 'Legend line' : /^see:/.test(id) ? '"Please see sheet" note' : /^rack:/.test(id) ? 'Rack name'
+    : /^part:/.test(id) ? 'SSC / MSM name' : addedOf(id) ? { text: 'Added text', box: 'Added box', line: 'Added line' }[addedOf(id).kind] : 'Module label';
+  /* the words now shown: the engineer's, else the sheet's own */
+  const wordsOf = id => {
+    if (/^see:/.test(id)) { const el = $('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`); return el ? el.textContent : ''; }
+    const t = (st.edits.texts || {})[id];
+    if (t != null) return t;
+    if (DEFAULT_WORDS[id] != null) return DEFAULT_WORDS[id];
+    const el = $('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`);
+    return el ? el.textContent : '';
+  };
+  const markShSel = () => $('sh-g').querySelectorAll('[data-edit]').forEach(el => el.classList.toggle('sh-picked', el.dataset.edit === shSel));
+  function showShSel() {
+    markShSel();
+    const box = $('sh-sel');
+    const hidden = Object.keys(st.edits.hidden || {}).filter(k => st.edits.hidden[k]);
+    $('sh-hidden').innerHTML = hidden.length ? `<h4>Taken off this sheet</h4><ul class="sh-copies">${hidden.map(k => `<li><span>${esc(nameOf(k))}: ${esc(String((st.edits.texts || {})[k] || DEFAULT_WORDS[k] || k.replace(/^(part|rack|legend|see):/, '')).slice(0, 40))}</span><button class="btn btn-ghost btn-xs" data-unhide="${esc(k)}">Show</button></li>`).join('')}</ul>` : '';
+    $('sh-hidden').querySelectorAll('[data-unhide]').forEach(b => b.onclick = () => { remember(); delete st.edits.hidden[b.dataset.unhide]; render(); save(); showShSel(); });
+    if (!shSel) { box.innerHTML = '<p class="muted small">Nothing selected.</p>'; return; }
+    const a = addedOf(shSel);
+    if (a && a.kind !== 'text') {
+      box.innerHTML = `<p class="small"><b>${esc(nameOf(shSel))}</b></p>
+        ${a.kind === 'line' ? `<label class="cad-wire-show"><input type="checkbox" id="sh-sel-arrow" ${a.arrow ? 'checked' : ''}> Arrow at the end</label>
+        <label class="cad-wire-show"><input type="checkbox" id="sh-sel-solid" ${a.solid ? 'checked' : ''}> Solid line</label>` : ''}
+        <button class="btn btn-ghost btn-sm" id="sh-sel-del">Delete</button>`;
+      if ($('sh-sel-arrow')) $('sh-sel-arrow').onchange = e => { remember(); a.arrow = e.target.checked; render(); save(); };
+      if ($('sh-sel-solid')) $('sh-sel-solid').onchange = e => { remember(); a.solid = e.target.checked; render(); save(); };
+    } else {
+      const edited = a || /^see:/.test(shSel) ? false : (st.edits.texts || {})[shSel] != null;
+      box.innerHTML = `<p class="small"><b>${esc(nameOf(shSel))}</b></p>
+        <textarea id="sh-sel-text" rows="${shSel === 'notes' ? 8 : 3}" class="sh-sel-text">${esc(a ? a.text || '' : wordsOf(shSel))}</textarea>
+        ${a ? `<label class="sh-field"><span>Size (mm)</span><input type="number" id="sh-sel-size" min="1" max="8" step="0.1" value="${a.size || 2.6}"></label>
+          <label class="cad-wire-show"><input type="checkbox" id="sh-sel-bold" ${a.bold ? 'checked' : ''}> Bold</label>` : ''}
+        <div class="ed-add">
+          <button class="btn btn-ghost btn-sm" id="sh-sel-del">${a ? 'Delete' : 'Take off the sheet'}</button>
+          ${edited ? '<button class="btn btn-ghost btn-sm" id="sh-sel-reset">Original words</button>' : ''}
+        </div>`;
+      const ta = $('sh-sel-text');
+      ta.onfocus = () => remember();
+      ta.oninput = () => {
+        if (a) a.text = ta.value;
+        else if (/^see:/.test(shSel)) { const key = shSel.slice(4); st.pages.notes = Object.assign({}, st.pages.notes); if (ta.value.trim()) st.pages.notes[key] = ta.value.trim(); else delete st.pages.notes[key]; }
+        else { st.edits.texts = st.edits.texts || {}; st.edits.texts[shSel] = ta.value; }
+        render(); save(); markShSel();
+      };
+      if ($('sh-sel-size')) $('sh-sel-size').onchange = e => { remember(); a.size = Math.max(1, Math.min(8, +e.target.value || 2.6)); render(); save(); };
+      if ($('sh-sel-bold')) $('sh-sel-bold').onchange = e => { remember(); a.bold = e.target.checked; render(); save(); };
+      if ($('sh-sel-reset')) $('sh-sel-reset').onclick = () => { remember(); delete st.edits.texts[shSel]; render(); save(); showShSel(); };
+    }
+    $('sh-sel-del').onclick = delShSel;
+  }
+  function delShSel() {
+    if (!shSel) return;
+    remember();
+    const a = addedOf(shSel);
+    if (a) st.edits.added = st.edits.added.filter(x => x !== a);
+    else { st.edits.hidden = st.edits.hidden || {}; st.edits.hidden[shSel] = true; }
+    say(a ? `${nameOf(shSel)} deleted.` : `${nameOf(shSel)} taken off the sheet. Show it again under "Taken off this sheet".`);
+    shSel = null; render(); save(); showShSel();
+  }
+  const pickSh = id => { shSel = id; showShSel(); };
+  /* add text in the middle of the view; box and line are drawn by dragging on the sheet */
+  const newId = () => 'add:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  document.querySelectorAll('[data-sh-add]').forEach(b => b.onclick = () => {
+    const m = stageMid();
+    remember();
+    const a = { id: newId(), page: page, kind: 'text', x: m[0] - 15, y: A3_H - m[1], text: 'New text', size: 2.6 };
+    st.edits.added = (st.edits.added || []).concat([a]);
+    render(); save(); pickSh(a.id);
+    const ta = $('sh-sel-text'); if (ta) { ta.focus(); ta.select(); }
+    say('Text added in the middle of the view: type its words, then drag it into place.');
+  });
+  const setShTool = t => {
+    shTool = shTool === t ? null : t;
+    document.querySelectorAll('[data-sh-tool]').forEach(b => b.classList.toggle('btn-primary', b.dataset.shTool === shTool));
+    $('sh-tool-hint').textContent = shTool === 'rack' ? '' : shTool ? `Drag on the sheet to draw the ${shTool}. Esc stops.` : '';
+    if (shTool === 'rack') say('Drag on the sheet to move the whole rack. Esc or the button again stops.');
+    svgEl.classList.toggle('sh-drawing', !!shTool);
+  };
+  document.querySelectorAll('[data-sh-tool]').forEach(b => b.onclick = () => setShTool(b.dataset.shTool));
+  $('sh-rack-centre').onclick = () => { if (!st.edits.rackShift) return; remember(); delete st.edits.rackShift; render(); save(); say('Rack back in the middle of the drawing area.'); };
+  const editKeys = ev => {
+    if (!$('sh-sel')) { document.removeEventListener('keydown', editKeys); return; }
+    if (/INPUT|TEXTAREA|SELECT/.test((ev.target && ev.target.tagName) || '')) return;
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undo(); return; }
+    if (ev.key === 'Escape') { if (shTool) setShTool(shTool); else if (shSel) { shSel = null; showShSel(); } return; }
+    if ((ev.key === 'Delete' || ev.key === 'Backspace') && shSel) { ev.preventDefault(); delShSel(); }
+  };
+  document.addEventListener('keydown', editKeys);
+
   /* ---- dragging on the sheet ---- */
   const svgEl = $('sh-svg');
   const toSheet = (ev) => {
@@ -3603,13 +3726,34 @@ async function renderSheetPage(id, copy) {
   let drag = null;
   svgEl.addEventListener('pointerdown', ev => {
     const s0 = toSheet(ev);
+    if (shTool === 'rack' && ev.button === 0) {
+      remember();
+      drag = { kind: 'rack', x: ev.clientX, y: ev.clientY, orig: (st.edits.rackShift || [0, 0]).slice(), raf: 0 };
+      try { svgEl.setPointerCapture(ev.pointerId); } catch (err) {}
+      ev.preventDefault();
+      return;
+    }
+    if (shTool && ev.button === 0) {
+      drag = { kind: 'draw', tool: shTool, start: s0, end: s0 };
+      try { svgEl.setPointerCapture(ev.pointerId); } catch (err) {}
+      ev.preventDefault();
+      return;
+    }
     const dEl = ev.target.closest('[data-drag]');
     const cEl = ev.target.closest('.sh-cable, .sh-hit');
-    if (dEl) {
+    const eEl = ev.target.closest('[data-edit]');
+    if (dEl && dEl.dataset.drag === 'added') {
+      const a = addedOf(dEl.dataset.id);
+      if (!a) return;
+      drag = { kind: 'added', start: s0, el: dEl, a: a, id: a.id };
+    } else if (eEl && !dEl) {
+      /* a note or legend line: click to select (they stay where the format puts them) */
+      drag = { kind: 'pick', id: eEl.dataset.edit };
+    } else if (dEl) {
       const kind = dEl.dataset.drag;
       const lab = kind === 'label' ? (wiring.strings.flatMap(s => s.labels).concat(parts).find(l => l.id === dEl.dataset.id) || (dEl.dataset.x ? { x: +dEl.dataset.x, y: +dEl.dataset.y } : null)) : null;
       if (kind === 'label' && !lab) return;
-      drag = { kind: kind, start: s0, el: dEl, id: dEl.dataset.id,
+      drag = { kind: kind, start: s0, el: dEl, id: dEl.dataset.id, edit: dEl.dataset.edit,
         orig: kind === 'label' ? (st.edits.labels[dEl.dataset.id] || [lab.x, lab.y]).slice()
           : kind === 'plug' ? (st.edits.plugLabel || [-30, -2]).slice() : (st.edits.ground || [0, 0]).slice() };
     } else if (cEl) {
@@ -3648,8 +3792,29 @@ async function renderSheetPage(id, copy) {
       stage.scrollTop = drag.st - (ev.clientY - drag.y);
       return;
     }
+    if (drag.kind === 'pick') return;
+    if (drag.kind === 'rack') {
+      /* screen pixels to sheet mm (Y up on the sheet) */
+      const pxmm = $('sh-paper').getBoundingClientRect().width / A3_W;
+      st.edits.rackShift = [Math.round((drag.orig[0] + (ev.clientX - drag.x) / pxmm) * 10) / 10, Math.round((drag.orig[1] - (ev.clientY - drag.y) / pxmm) * 10) / 10];
+      drag.moved = true;
+      if (!drag.raf) drag.raf = requestAnimationFrame(() => { if (drag) drag.raf = 0; render(); });
+      return;
+    }
     const s1 = toSheet(ev);
     const dx = s1[0] - drag.start[0], dy = s1[1] - drag.start[1];
+    if (drag.kind === 'draw') {
+      let e = s1;
+      /* Shift keeps a line straight across or down */
+      if (drag.tool === 'line' && ev.shiftKey) e = Math.abs(dx) >= Math.abs(dy) ? [s1[0], drag.start[1]] : [drag.start[0], s1[1]];
+      drag.end = e; drag.moved = Math.hypot(dx, dy) > 0.8;
+      const old = document.getElementById('sh-draw-preview'); if (old) old.remove();
+      const a = drag.start;
+      $('sh-g').insertAdjacentHTML('beforeend', drag.tool === 'box'
+        ? `<rect id="sh-draw-preview" x="${Math.min(a[0], e[0])}" y="${Math.min(a[1], e[1])}" width="${Math.abs(e[0] - a[0])}" height="${Math.abs(e[1] - a[1])}" fill="none" stroke="#2563eb" stroke-width="0.3" stroke-dasharray="1.6 1.1"/>`
+        : `<line id="sh-draw-preview" x1="${a[0]}" y1="${a[1]}" x2="${e[0]}" y2="${e[1]}" stroke="#2563eb" stroke-width="0.3" stroke-dasharray="1.6 1.1"/>`);
+      return;
+    }
     if (drag.kind === 'curve') {
       /* the curve passes through the pointer: depth and side follow it */
       const d = drawingPt(s1), a = drag.a, b = drag.b;
@@ -3686,9 +3851,31 @@ async function renderSheetPage(id, copy) {
     if (!drag) return;
     const d = drag; drag = null;
     svgEl.classList.remove('sh-panning');
-    if (d.kind === 'pan') return;
-    if (!d.moved) return;
+    if (d.kind === 'pan') { if (shSel) { shSel = null; showShSel(); } return; }
+    if (d.kind === 'pick') { pickSh(d.id); return; }
+    if (d.kind === 'rack') { if (d.raf) cancelAnimationFrame(d.raf); if (!d.moved) { history.pop(); $('sh-undo').disabled = !history.length; return; } render(); save(); say('Rack moved. "Centre the rack" puts it back.', 'cad-ok'); return; }
+    if (d.kind === 'draw') {
+      const old = document.getElementById('sh-draw-preview'); if (old) old.remove();
+      if (!d.moved) return;
+      remember();
+      const r = v => Math.round(v * 100) / 100;
+      const a = { id: newId(), page: page, kind: d.tool, x: r(d.start[0]), y: r(d.start[1]), x2: r(d.end[0]), y2: r(d.end[1]) };
+      if (d.tool === 'line') a.arrow = true;
+      st.edits.added = (st.edits.added || []).concat([a]);
+      render(); save(); pickSh(a.id);
+      say(d.tool === 'box' ? 'Box added. Drag it to move it; Delete removes it.' : 'Line added, with an arrow at the end you drew to. Drag it to move it; Delete removes it.', 'cad-ok');
+      return;
+    }
+    if (!d.moved) { if (d.edit || d.kind === 'added') pickSh(d.edit || d.id); return; }
+    remember();
     const keep = v => Math.round(v * 1e4) / 1e4;
+    if (d.kind === 'added') {
+      const a = d.a;
+      a.x = keep(a.x + d.dx); a.y = keep(a.y + d.dy);
+      if (a.x2 != null) { a.x2 = keep(a.x2 + d.dx); a.y2 = keep(a.y2 + d.dy); }
+      render(); save(); pickSh(a.id);
+      return;
+    }
     if (d.kind === 'cable' || d.kind === 'curve') {
       /* tidy: drop zero-length pieces and points in the middle of a straight run */
       const pts = d.kind === 'curve' ? d.pts : cadwClean(d.pts);

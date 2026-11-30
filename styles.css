@@ -800,3 +800,11 @@ select.cad-need { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245, 158, 11
 .sh-copies { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 4px; }
 .sh-copies li { display: flex; align-items: center; gap: 6px; }
 .sh-copies input { flex: 1; min-width: 0; }
+/* wiring sheet: notes and labels the engineer can click, and the items they add */
+.sh-paper .sh-edit { cursor: pointer; pointer-events: all; }
+.sh-paper .sh-edit.sh-drag { cursor: grab; }
+.sh-paper .sh-edit:hover { filter: drop-shadow(0 0 0.6px #2563eb); }
+.sh-paper .sh-picked { filter: drop-shadow(0 0 0.7px #2563eb) drop-shadow(0 0 0.7px #2563eb); }
+.sh-paper .sh-added-hit { pointer-events: stroke; }
+.sh-paper svg.sh-drawing, .sh-paper svg.sh-drawing * { cursor: crosshair !important; }
+.sh-sel-text { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; }

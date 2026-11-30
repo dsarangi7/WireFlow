@@ -4,8 +4,9 @@
  * One layout, two outputs: the on-screen sheet editor (SVG) and
  * the PDF (js/pdf.js). Sheet coordinates are millimetres on an
  * A3 landscape page, origin bottom-left, Y up.
- * Only the title-block fields are editable; everything else in
- * the format is fixed.
+ * The engineer can change the words of the notes, legend and labels,
+ * hide any of them, and add text, dashed boxes and lines (edits.texts,
+ * edits.hidden, edits.added); the frame and title block layout are fixed.
  * A rack can take several sheets (AYK DWG2586): every sheet draws the
  * whole rack, the wiring of the SSC strings given to it, and a purple
  * outline round the strings wired on another sheet ("Please see
@@ -45,7 +46,7 @@ function sheetSettings(saved, name) {
   const s = saved || {};
   const f = Object.assign(sheetDefaults(name), s.fields || {});
   if (!Array.isArray(f.revs) || !f.revs.length) f.revs = sheetDefaults(name).revs;
-  return { fields: f, plugs: s.plugs !== false, edits: Object.assign({ cables: {}, labels: {}, kinds: {}, ground: null, plugLabel: null }, s.edits || {}),
+  return { fields: f, plugs: s.plugs !== false, edits: Object.assign({ cables: {}, labels: {}, kinds: {}, ground: null, plugLabel: null, texts: {}, hidden: {}, added: [] }, s.edits || {}),
     pages: Object.assign({ count: 1, of: {}, notes: {} }, s.pages || {}),
     racks: Array.isArray(s.racks) ? s.racks.slice() : [] };
 }
@@ -212,8 +213,10 @@ function sheetPlace(bounds, jbs, st, u) {
   let scale = +st.fields.scale;
   if (!(scale > 0)) scale = SHEET_SCALES.find(sc => w / sc <= aw && h / sc <= ah) || Math.ceil(Math.max(w / aw, h / ah));
   const k = 1 / (scale * u);
-  const ox = (SHEET_AREA.x0 + SHEET_AREA.x1) / 2 - ((bounds.minX + bounds.maxX) / 2) * k;
-  const oy = (SHEET_AREA.y0 + SHEET_AREA.y1) / 2 - ((bottom + top) / 2) * k;
+  /* centred in the drawing area, then moved by the engineer (edits.rackShift, sheet mm) */
+  const sh = (st.edits && Array.isArray(st.edits.rackShift)) ? st.edits.rackShift : [0, 0];
+  const ox = (SHEET_AREA.x0 + SHEET_AREA.x1) / 2 - ((bounds.minX + bounds.maxX) / 2) * k + (+sh[0] || 0);
+  const oy = (SHEET_AREA.y0 + SHEET_AREA.y1) / 2 - ((bottom + top) / 2) * k + (+sh[1] || 0);
   return { scale: scale, u: u, k: k, plugTop: plugTop, X: x => ox + x * k, Y: y => oy + y * k, pt: p => [ox + p[0] * k, oy + p[1] * k] };
 }
 
@@ -289,9 +292,27 @@ function sheetSvgTarget() {
   return api;
 }
 
+/* ---------------- words the engineer can change ----------------
+ * Every note, legend line and label has an id. edits.texts[id] replaces its words (a new line
+ * starts a new paragraph or line), edits.hidden[id] leaves it off the sheet. */
+const SHEET_NOTE_TEXT = [
+  "1. Customer can chose a single point to connect a wiring by using a M6_L16_Button Screw, and let this wiring connect to the customer's grounding point.",
+  '2. This cable is made by customer. Power Cable: 1*95mm², 0.6kV/1kV, Flame retardant properties according to IEC 60332. Please refer to TN0088 Junction Box Installation and Wiring Instructions for connection requirements.',
+  '3. If the modules of one string are located on separate racks, AYK will supply the DC power cable + communication cable between the modules. Customers need to route and secure them. Customer needs to confirm the length.',
+].join('\n');
+function sheetWords(E, id, text) { const t = E && E.texts && E.texts[id]; return t != null ? t : text; }
+function sheetHidden(E, id) { return !!(E && E.hidden && E.hidden[id]); }
+/** Options that make a text item clickable in the editor (data-edit) and, when `drag` is
+    given, draggable as before. */
+function sheetEd(ia, id, o, drag) {
+  if (!ia) return o;
+  const cls = ['sh-edit'].concat(drag ? ['sh-drag'] : []).concat(o.cls ? [o.cls] : []).join(' ');
+  return Object.assign({}, o, { cls: cls, data: Object.assign({ edit: id }, drag || {}, o.data || {}) });
+}
+
 /* ---------------- the fixed format (frame, notes, legend, title block) ---------------- */
-function sheetFrame(doc, st, nStrings, logo) {
-  const F = st.fields;
+function sheetFrame(doc, st, nStrings, logo, ia) {
+  const F = st.fields, E = st.edits;
   const thin = { w: 0.18 }, med = { w: 0.35 }, bold = { w: 0.6 };
   /* border and zone marks: 8 columns (8 … 1 from left), 6 rows (A … F from bottom) */
   doc.rect(5, 5, 410, 287, med).rect(10, 10, 400, 277, bold);
@@ -314,15 +335,21 @@ function sheetFrame(doc, st, nStrings, logo) {
   const y0 = 10, y1 = 55;
   doc.line(10, y1, 410, y1, med);
   doc.line(112, y0, 112, y1, med).line(198, y0, 198, y1, med).line(250, y0, 250, y1, med);
-  /* notes (fixed) */
-  /* 9 pt bold, wrapped to the 100 mm notes box (1 pt = 0.3528 mm) */
-  const NOTE = 9 * SHEET_PT, step = NOTE * 1.3;
-  const notes = ['Note:'];
-  for (const para of [
-    "1. Customer can chose a single point to connect a wiring by using a M6_L16_Button Screw, and let this wiring connect to the customer's grounding point.",
-    '2. This cable is made by customer. Power Cable: 1*95mm², 0.6kV/1kV, Flame retardant properties according to IEC 60332. Please refer to TN0088 Junction Box Installation and Wiring Instructions for connection requirements.',
-  ]) notes.push(...sheetWrap(para, NOTE, 98, true));
-  notes.forEach((t, i) => doc.text(t, 12, 51 - NOTE * 0.75 - i * step, { size: NOTE, bold: true }));
+  /* notes: bold, wrapped to the 100 mm notes box (1 pt = 0.3528 mm); 9 pt as on DWG2396,
+     smaller in half-point steps (down to 5 pt) until every line fits the box */
+  if (!sheetHidden(E, 'notes')) {
+    const paras = String(sheetWords(E, 'notes', SHEET_NOTE_TEXT)).split('\n');
+    let NOTE, step, notes;
+    for (let pt = 9; pt >= 5; pt -= 0.5) {
+      NOTE = pt * SHEET_PT; step = NOTE * 1.3;
+      notes = ['Note:'];
+      for (const para of paras) notes.push(...sheetWrap(para, NOTE, 98, true));
+      if (NOTE * 0.75 + (notes.length - 1) * step <= 51 - 11.5) break;
+    }
+    if (ia) doc.group(true, { cls: 'sh-edit', data: { edit: 'notes' } });
+    notes.forEach((t, i) => doc.text(t, 12, 51 - NOTE * 0.75 - i * step, { size: NOTE, bold: true }));
+    if (ia) doc.group(false);
+  }
   /* confidentiality (fixed) */
   ['UNLESS OTHERWISE NOTED, THIS DOCUMENT', 'CONTAINS AYK POWER LTD. CONFIDENTIAL', 'INFORMATION. REPRODUCTION, USE, DISCLOSURE OR',
     'TRANSMITTAL OF ALL OR ANY PORTION OF THIS', 'DOCUMENT IS PROHIBITED, EXCEPT TO THE EXTENT', 'APPROVED BY AYK POWER LTD.. AYK POWER LTD.',
@@ -378,19 +405,19 @@ function sheetFrame(doc, st, nStrings, logo) {
   field('Design Name:', F.designName, 18.6);
 
   /* legend (fixed) */
-  const legend = [['comm', 'Comm. Line: Cat6 Ethernet cable or higher grade, 23AWG'], ['power', 'Main Power Line: 0.6kV/1kV 1*95mm², OD:18.5mm Max']];
+  let legend = [['comm', 'Comm. Line: Cat6 Ethernet cable or higher grade, 23AWG'], ['power', 'Main Power Line: 0.6kV/1kV 1*95mm², OD:18.5mm Max']];
   if (st.plugs) legend.push(['plugB', 'Customer Side Power Line: 0.6kV/1kV, 1*95mm²'], ['plugA', 'Customer Side Power Line: 0.6kV/1kV, 1*95mm²']);
+  legend = legend.filter(l => !sheetHidden(E, 'legend:' + l[0])).map(l => [l[0], sheetWords(E, 'legend:' + l[0], l[1])]);
   /* boxed, bold, sitting on top of the title block (as on DWG2396) */
   const lh = 4.5, boxH = legend.length * lh + 2.6, bx = 276;
-  doc.rect(bx, 55, 410 - bx, boxH, { w: 0.35 });
+  if (legend.length) doc.rect(bx, 55, 410 - bx, boxH, { w: 0.35 });
   legend.forEach((l, i) => {
     const y = 55 + boxH - 4.1 - i * lh;
     doc.line(bx + 3, y + 0.9, bx + 10, y + 0.9, { w: 0.55, color: SHEET_COLORS[l[0]] });
-    doc.text(l[1], bx + 12, y, { size: 2.55, bold: true });
+    doc.text(l[1], bx + 12, y, sheetEd(ia, 'legend:' + l[0], { size: 2.55, bold: true }));
   });
-  /* drawing notes (fixed wording, string count from the plan) */
-  doc.text(`This Rack has ${nStrings} string${nStrings === 1 ? '' : 's'}. The dashed box encloses other string with same wiring layout and harness numbers.`, 14, 69, { size: 2.3 });
-  doc.text('The harness numbers for cables will be added after length measurement.', 14, 64.5, { size: 2.3 });
+  /* the two lines above the notes ("This Rack has N strings…", "The harness numbers…") were
+     dropped at AYK's request (Nov 2026); Add text puts any such line back by hand */
 }
 
 /* ---------------- the rack, wiring and annotations ---------------- */
@@ -436,7 +463,12 @@ function sheetDraw(doc, model) {
   const pages = sheetPagesOf(st, W), page = Math.min(pages.count, Math.max(1, model.page || 1));
   const here = name => (pages.of[name] || 1) === page;
   st.fields.sheetText = sheetNumber(st.fields, page, pages.count).text;
-  sheetFrame(doc, st, W ? W.strings.length : 0, model.logo);
+  if (!E.texts) E.texts = {};
+  if (!E.hidden) E.hidden = {};
+  if (!E.added) E.added = [];
+  sheetFrame(doc, st, W ? W.strings.length : 0, model.logo, ia);
+  /* text, dashed boxes and lines the engineer added to this sheet (sheet mm) */
+  sheetAdded(doc, E.added.filter(a => (a.page || 1) === page), ia);
   delete st.fields.sheetText;
 
   /* rack linework (PDF only; the editor paints it on a canvas underneath) */
@@ -452,6 +484,7 @@ function sheetDraw(doc, model) {
     for (const t of model.flat.texts || []) if (t.text) doc.text(t.text, P.X(t.x), P.Y(t.y), { size: Math.max(0.8, t.h * P.k), rot: t.rot || 0 });
   }
   if (!W) return P;
+  const hid = id => sheetHidden(E, id), words = (id, t) => sheetWords(E, id, t);
 
   /* dotted box around each string */
   if (ia) doc.group(true, { cls: 'sh-outline' });
@@ -477,13 +510,15 @@ function sheetDraw(doc, model) {
         const ang = Math.atan2(y2 - y1, x2 - x1), L = 1.6;
         doc.poly([[x2, y2], [x2 - L * Math.cos(ang - 0.35), y2 - L * Math.sin(ang - 0.35)], [x2 - L * Math.cos(ang + 0.35), y2 - L * Math.sin(ang + 0.35)]], { close: true, fill: '#111', stroke: false });
       };
-      const g = { cls: 'sh-drag', data: { drag: 'plug' } };
-      if (ia) doc.group(true, g);
-      /* one "Note 2" label with an arrow to each lead (no plug names on the sheet) */
-      doc.text('Note 2', xr, yB, { size: 3.4, align: 'right' });
-      if (ia) doc.group(false);
-      arrow(xr + 1, yB + 0.8, tb[0], tb[1] - 9, SHEET_COLORS.plugB);
-      arrow(xr + 1, yB - 0.6, ta[0], ta[1] - 15, SHEET_COLORS.plugA);
+      const g = { cls: 'sh-drag sh-edit', data: { drag: 'plug', edit: 'note2' } };
+      if (!hid('note2')) {
+        if (ia) doc.group(true, g);
+        /* one "Note 2" label with an arrow to each lead (no plug names on the sheet) */
+        doc.text(words('note2', 'Note 2'), xr, yB, { size: 3.4, align: 'right' });
+        if (ia) doc.group(false);
+        arrow(xr + 1, yB + 0.8, tb[0], tb[1] - 9, SHEET_COLORS.plugB);
+        arrow(xr + 1, yB - 0.6, ta[0], ta[1] - 15, SHEET_COLORS.plugA);
+      }
     }
     if (ia) doc.group(false);
   }
@@ -519,8 +554,9 @@ function sheetDraw(doc, model) {
 
   /* module labels S1-M1 … */
   for (const s of W.strings) if (here(s.name)) for (const l of s.labels) {
+    if (hid(l.id)) continue;
     const p = (E.labels && E.labels[l.id]) || [l.x, l.y];
-    doc.text(l.text, P.X(p[0]), P.Y(p[1]) - 0.9, { size: 2.6, bold: true, color: SHEET_COLORS.label, align: 'center', cls: ia ? 'sh-drag' : null, data: ia ? { drag: 'label', id: l.id } : null });
+    doc.text(words(l.id, l.text), P.X(p[0]), P.Y(p[1]) - 0.9, sheetEd(ia, l.id, { size: 2.6, bold: true, color: SHEET_COLORS.label, align: 'center' }, { drag: 'label', id: l.id }));
   }
 
   /* the strings wired on other sheets: one purple outline per sheet they are on, and the note
@@ -542,14 +578,15 @@ function sheetDraw(doc, model) {
       const note = (st.pages.notes || {})[key] ||
         `Please see sheet ${sheetNumber(st.fields, other, pages.count).n}, ${away.map(s => s.name).join(' & ')}, for wiring connections.`;
       const at = (E.labels && E.labels[id]) || [(Math.min(...xs) + Math.max(...xs)) / 2, top];
-      doc.text(note, P.X(at[0]), P.Y(at[1]) + 2.2, { size: 2.6, bold: true, align: 'center', cls: ia ? 'sh-drag' : null, data: ia ? { drag: 'label', id: id, see: key, x: at[0], y: at[1] } : null });
+      if (!hid(id)) doc.text(note, P.X(at[0]), P.Y(at[1]) + 2.2, sheetEd(ia, id, { size: 2.6, bold: true, align: 'center' }, { drag: 'label', id: id, see: key, x: at[0], y: at[1] }));
     }
   }
 
   /* SSC / MSM names on their parts (SSC1 …, MSM1), as on the drawing */
   for (const l of model.parts || []) {
+    if (hid(l.id)) continue;
     const p = (E.labels && E.labels[l.id]) || [l.x, l.y];
-    doc.text(l.text, P.X(p[0]), P.Y(p[1]) - 1.2, { size: l.size || 3.4, bold: l.bold !== false, color: l.color || SHEET_COLORS.label, align: 'center', cls: ia ? 'sh-drag' : null, data: ia ? { drag: 'label', id: l.id } : null });
+    doc.text(words(l.id, l.text), P.X(p[0]), P.Y(p[1]) - 1.2, sheetEd(ia, l.id, { size: l.size || 3.4, bold: l.bold !== false, color: l.color || SHEET_COLORS.label, align: 'center' }, { drag: 'label', id: l.id }));
   }
 
   /* grounding point (Note 1): arrow up to the bolt hole on the rack's bottom-right upright */
@@ -557,12 +594,16 @@ function sheetDraw(doc, model) {
   const tip = P.pt([gp.x, gp.y - gp.r]);
   const goff = E.ground || [0, 0];
   const base = [tip[0] + goff[0], tip[1] - 19 + goff[1]];
-  doc.line(base[0], base[1], tip[0], tip[1] - 2.4, { w: 0.6, color: '#111' });
-  doc.poly([[tip[0], tip[1]], [tip[0] - 1.1, tip[1] - 2.8], [tip[0] + 1.1, tip[1] - 2.8]], { close: true, fill: '#111', stroke: false });
-  if (ia) doc.group(true, { cls: 'sh-drag', data: { drag: 'ground' } });
-  doc.text('Grounding Point', base[0], base[1] - 4.6, { size: 3.4, align: 'center' });
-  doc.text('(Note1)', base[0] + pdfTextWidth('Grounding Point', 3.4) / 2 - 0.5, base[1] - 1.6, { size: 1.8 });
-  if (ia) doc.group(false);
+  if (!hid('ground')) {
+    doc.line(base[0], base[1], tip[0], tip[1] - 2.4, { w: 0.6, color: '#111' });
+    doc.poly([[tip[0], tip[1]], [tip[0] - 1.1, tip[1] - 2.8], [tip[0] + 1.1, tip[1] - 2.8]], { close: true, fill: '#111', stroke: false });
+    if (ia) doc.group(true, { cls: 'sh-drag sh-edit', data: { drag: 'ground', edit: 'ground' } });
+    /* first line large ("Grounding Point"), the rest small beside it ("(Note1)") */
+    const gw = String(words('ground', 'Grounding Point\n(Note1)')).split('\n');
+    doc.text(gw[0] || '', base[0], base[1] - 4.6, { size: 3.4, align: 'center' });
+    if (gw.length > 1) doc.text(gw.slice(1).join(' '), base[0] + pdfTextWidth(gw[0] || '', 3.4) / 2 - 0.5, base[1] - 1.6, { size: 1.8 });
+    if (ia) doc.group(false);
+  }
   /* the other racks on this sheet each have their own grounding point */
   for (const g of model.grounds || []) {
     const t2 = P.pt([g.x, g.y - g.r]), b2 = [t2[0], t2[1] - 19];
@@ -572,6 +613,31 @@ function sheetDraw(doc, model) {
     doc.text('(Note1)', b2[0] + pdfTextWidth('Grounding Point', 3.4) / 2 - 0.5, b2[1] - 1.6, { size: 1.8 });
   }
   return P;
+}
+
+/** The text, dashed boxes and lines the engineer added (sheet mm, Y up):
+    { id, page, kind: 'text' | 'box' | 'line', x, y, x2, y2 (box corner / line end), text, size, bold, arrow } */
+function sheetAdded(doc, list, ia) {
+  for (const a of list) {
+    const o = ia ? { cls: 'sh-edit sh-drag sh-added', data: { edit: a.id, drag: 'added', id: a.id } } : null;
+    if (ia) doc.group(true, o);
+    if (a.kind === 'text') {
+      const size = a.size || 2.6;
+      String(a.text || '').split('\n').forEach((t, i) => doc.text(t, a.x, a.y - i * size * 1.3, { size: size, bold: !!a.bold }));
+    } else if (a.kind === 'box') {
+      const x = Math.min(a.x, a.x2), y = Math.min(a.y, a.y2), w = Math.abs(a.x2 - a.x), h = Math.abs(a.y2 - a.y);
+      doc.rect(x, y, w, h, { w: 0.3, dash: [1.6, 1.1] });
+      if (ia) doc.rect(x, y, w, h, { w: 1.6, color: 'transparent', cls: 'sh-added-hit' });
+    } else if (a.kind === 'line') {
+      doc.line(a.x, a.y, a.x2, a.y2, { w: 0.3, dash: a.solid ? null : [1.6, 1.1] });
+      if (a.arrow) {
+        const ang = Math.atan2(a.y2 - a.y, a.x2 - a.x), L = 1.8;
+        doc.poly([[a.x2, a.y2], [a.x2 - L * Math.cos(ang - 0.35), a.y2 - L * Math.sin(ang - 0.35)], [a.x2 - L * Math.cos(ang + 0.35), a.y2 - L * Math.sin(ang + 0.35)]], { close: true, fill: '#111', stroke: false });
+      }
+      if (ia) doc.line(a.x, a.y, a.x2, a.y2, { w: 2, color: 'transparent', cls: 'sh-added-hit' });
+    }
+    if (ia) doc.group(false);
+  }
 }
 
 /**

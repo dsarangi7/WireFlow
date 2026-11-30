@@ -74,7 +74,7 @@ function checkPdf(bytes) {
   ok('sheet SVG: scale is NTS', out.includes('SCALE: NTS'));
   ok('sheet SVG: grounding point with Note1', /Grounding Point/.test(out) && /\(Note1\)/.test(out));
   ok('sheet SVG: title block fields filled', ['DWG2396', 'S10164', '576 kWh', '5675 kg', 'Wiring Diagram', 'SCALE: NTS', 'SHEET 1 OF 1', 'AYK POWER LTD.'].every(v => out.includes(v)));
-  ok('sheet SVG: fixed notes, legend and string note', /This Rack has 5 strings/.test(out) && /Cat6 Ethernet/.test(out) && /M6_L16_Button Screw/.test(out) && /DO NOT SCALE DRAWING/.test(out));
+  ok('sheet SVG: notes 1-3 and legend; no string-count lines (dropped Nov 2026)', !/This Rack has/.test(out) && !/harness numbers for cables/.test(out) && /Cat6 Ethernet/.test(out) && /M6_L16_Button Screw/.test(out) && />3\. If the modules/.test(out) && /DO NOT SCALE DRAWING/.test(out));
 
   const noPlug = L.sheetSettings({ plugs: false }, 'x');
   const svg2 = L.sheetSvgTarget();
