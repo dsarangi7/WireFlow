@@ -462,7 +462,9 @@ function sheetDraw(doc, model) {
   /* this sheet of the rack: its strings are wired here, the others are fenced */
   const pages = sheetPagesOf(st, W), page = Math.min(pages.count, Math.max(1, model.page || 1));
   const here = name => (pages.of[name] || 1) === page;
-  st.fields.sheetText = sheetNumber(st.fields, page, pages.count).text;
+  /* a duplicated sheet of the rack is numbered on from the rack's other sheets (model.sheetNo) */
+  const num = k => model.sheetNo ? { n: model.sheetNo.first + k - 1, text: `${model.sheetNo.first + k - 1} OF ${model.sheetNo.total}` } : sheetNumber(st.fields, k, pages.count);
+  st.fields.sheetText = num(page).text;
   if (!E.texts) E.texts = {};
   if (!E.hidden) E.hidden = {};
   if (!E.added) E.added = [];
@@ -576,7 +578,7 @@ function sheetDraw(doc, model) {
       const top = Math.max(...segs.map(sg => Math.max(sg[0][1], sg[1][1]))), xs = segs.flatMap(sg => [sg[0][0], sg[1][0]]);
       const key = page + ':' + other, id = 'see:' + key;
       const note = (st.pages.notes || {})[key] ||
-        `Please see sheet ${sheetNumber(st.fields, other, pages.count).n}, ${away.map(s => s.name).join(' & ')}, for wiring connections.`;
+        `Please see sheet ${num(other).n}, ${away.map(s => s.name).join(' & ')}, for wiring connections.`;
       const at = (E.labels && E.labels[id]) || [(Math.min(...xs) + Math.max(...xs)) / 2, top];
       if (!hid(id)) doc.text(note, P.X(at[0]), P.Y(at[1]) + 2.2, sheetEd(ia, id, { size: 2.6, bold: true, align: 'center' }, { drag: 'label', id: id, see: key, x: at[0], y: at[1] }));
     }
@@ -645,11 +647,18 @@ function sheetAdded(doc, list, ia) {
  * @return {Promise<Uint8Array>}
  */
 async function sheetPdf(model) {
-  const doc = pdfDoc({ w: A3_W, h: A3_H, title: (model.settings.fields.docNumber || 'Wiring Diagram') + ' ' + (model.settings.fields.designName || '') });
-  const n = sheetPagesOf(model.settings, model.wiring).count;
-  for (let k = 1; k <= n; k++) {
-    if (k > 1) doc.newPage();
-    sheetDraw(doc, Object.assign({}, model, { rack: true, interactive: false, page: k }));
+  /* one model, or a list: the rack's sheets and then each duplicated sheet, in order */
+  const models = Array.isArray(model) ? model : [model];
+  const F0 = models[0].settings.fields;
+  const doc = pdfDoc({ w: A3_W, h: A3_H, title: (F0.docNumber || 'Wiring Diagram') + ' ' + (F0.designName || '') });
+  let first = true;
+  for (const m of models) {
+    const n = sheetPagesOf(m.settings, m.wiring).count;
+    for (let k = 1; k <= n; k++) {
+      if (!first) doc.newPage();
+      first = false;
+      sheetDraw(doc, Object.assign({}, m, { rack: true, interactive: false, page: k }));
+    }
   }
   return doc.bytes();
 }

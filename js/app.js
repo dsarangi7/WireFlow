@@ -119,7 +119,7 @@ async function route() {
     if (h === '#/account') { renderAccount(); return; }
   }
   if (h.startsWith('#/cad/')) { renderCadPage(+h.split('/')[2]); return; }
-  if (h.startsWith('#/sheet/')) { renderSheetPage(+h.split('/')[2], +(h.split('/')[3] || 0)); return; }
+  if (h.startsWith('#/sheet/')) { const hp = h.split('?')[0].split('/'); renderSheetPage(+hp[2], +(hp[3] || 0)); return; }
   if (h.startsWith('#/folder/')) { renderDashboard(decodeURIComponent(h.split('/')[2] || '') || undefined); return; }
   if (h.startsWith('#/efolder/')) { renderElecDashboard(decodeURIComponent(h.split('/')[2] || '') || undefined); return; }
   if (h.startsWith('#/elecsheets/')) { renderElecSheetsPage(+h.split('/')[2].split('?')[0]); return; }
@@ -3132,15 +3132,20 @@ async function renderSheetPage(id, copy) {
   cad.sheetCopies = cad.sheetCopies || [];
   if (copy && !cad.sheetCopies[copy - 1]) { location.replace(`#/sheet/${id}`); return; }
   const st = sheetSettings(copy ? cad.sheetCopies[copy - 1] : cad.sheet, project.name);
-  const copyName = copy ? cad.sheetCopies[copy - 1].name || `Copy ${copy}` : '';
   /* other racks of the same project drawn beside this one (AYK DWG2586 sheet 2: Rack 2 and Rack 3) */
   const projectRacks = project.folder ? (await localProjects()).filter(p => p.underlay_kind === 'cad' && p.folder === project.folder && p.id !== project.id)
     .sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true })) : [];
   st.racks = st.racks.filter(rid => projectRacks.some(p => p.id === rid));
-  let sheetComps = cad.components || [], grounds = [], ground0 = null, rackSkipped = [];
-  if (st.racks.length) {
+  const base = { flat: flat, wiring: wiring, jbs: jbs, parts: parts };
+  /* the rack, with the other racks a sheet draws beside it (its settings' racks) */
+  async function racksFor(racks) {
+    let flat = base.flat, wiring = base.wiring, jbs = base.jbs, parts = base.parts;
+    let sheetComps = cad.components || [], grounds = [], ground0 = null;
+    const rackSkipped = [];
+    racks = racks.filter(rid => projectRacks.some(p => p.id === rid));
+    if (racks.length) {
     const list = [{ key: 'r' + project.id, name: project.name, flat: flat, wiring: wiring, components: cad.components || [], parts: parts, jbs: jbs, unit: sheetUnit(cad.components) }];
-    for (const rid of st.racks) {
+    for (const rid of racks) {
       const p = projectRacks.find(x => x.id === rid), c2 = (p.config && p.config.cad) || {};
       let f = null;
       try { const rec = await localGetUnderlay(rid); f = rec && rec.blob ? cadFlatten(cadParseDxf(await rec.blob.text())) : null; } catch (e) { f = null; }
@@ -3154,7 +3159,23 @@ async function renderSheetPage(id, copy) {
       const u0 = list[0].unit;
       parts = M.parts.concat(M.racks.map(r => ({ id: 'rack:' + r.key, text: r.name, x: (r.bounds.minX + r.bounds.maxX) / 2, y: r.bounds.maxY + 150 * u0, size: 4.5, color: '#111827', bold: false })));
     }
+    }
+    return { flat, wiring, jbs, parts, sheetComps, grounds, ground0, rackSkipped };
   }
+  let sheetComps, grounds, ground0, rackSkipped;
+  ({ flat, wiring, jbs, parts, sheetComps, grounds, ground0, rackSkipped } = await racksFor(st.racks));
+  /* the rack's sheets in order: its own sheets, then each duplicated sheet's; the title block's
+     SHEET field ("1 OF 1") of the rack's own sheet numbers the first, the rest count on */
+  const docs = () => [copy ? cad.sheet || {} : null].concat(cad.sheetCopies).map((d, i) => (i === copy ? { pages: st.pages } : d || {}));
+  const countOf = d => Math.max(1, (d.pages && d.pages.count) || 1);
+  const numbering = () => {
+    const D = docs(), mainF = copy ? sheetSettings(cad.sheet, project.name).fields : F;
+    const m = String(mainF.sheet || '').match(/(\d+)\s*OF\s*(\d+)/i);
+    const first = m ? +m[1] : 1, sum = D.reduce((n, d) => n + countOf(d), 0);
+    const starts = []; let at = first;
+    for (const d of D) { starts.push(at); at += countOf(d); }
+    return { starts: starts, total: Math.max(m ? +m[2] : 1, first + sum - 1), counts: D.map(countOf) };
+  };
   const logo = await sheetLogo().catch(() => null);
   const F = st.fields;
   const fieldRow = (key, label) => `<label class="sh-field"><span>${label}</span><input type="text" data-f="${key}" value="${esc(F[key] || '')}" maxlength="60"></label>`;
@@ -3166,7 +3187,7 @@ async function renderSheetPage(id, copy) {
     <div class="cad-page sh-page">
       <header class="cad-head">
         <a class="back" href="#/cad/${id}">← Drawing</a>
-        <h1>${esc(project.name)} · wiring sheet${copy ? ' · ' + esc(copyName) : ''}</h1>
+        <h1>${esc(project.name)} · wiring sheet</h1>
         <span class="chip">A3 · PDF</span>
         <div class="cad-tools">
           <span id="sh-page-nav"></span>
@@ -3207,16 +3228,6 @@ async function renderSheetPage(id, copy) {
             <div id="sh-hidden"></div>
           </section>
           <section>
-            <h3>Copies of this sheet</h3>
-            <p class="muted small">Duplicate the sheet with all its wiring, title block and moves. The copy is edited on its own: tick the other racks there to have this rack's own sheet and also a sheet with the racks together.</p>
-            <ul class="sh-copies">
-              <li>${copy ? `<a href="#/sheet/${id}">Main sheet</a>` : '<b>Main sheet</b> (open)'}</li>
-              ${cad.sheetCopies.map((c, i) => `<li>${i + 1 === copy ? `<input type="text" id="sh-copy-name" value="${esc(c.name || 'Copy ' + (i + 1))}" maxlength="40" aria-label="Name of this copy"> (open)` : `<a href="#/sheet/${id}/${i + 1}">${esc(c.name || 'Copy ' + (i + 1))}</a>`}
-                <button class="btn btn-ghost btn-xs" data-copy-del="${i + 1}" title="Delete this copy">×</button></li>`).join('')}
-            </ul>
-            <button class="btn btn-ghost btn-sm" id="sh-dup">Duplicate this sheet</button>
-          </section>
-          <section>
             <h3>Racks on this sheet</h3>
             ${projectRacks.length ? `<p class="muted small">Draw other racks of this project beside ${esc(project.name)}, each with its own wiring (as AYK's DWG2586: Rack 2 and Rack 3 on one sheet). Each rack is still taught, numbered and wired on its own drawing.</p>
               <ul class="sh-racks">${projectRacks.map(p => { const w = !!(p.config && p.config.cad && p.config.cad.wiring && p.config.cad.wiring.plan);
@@ -3226,7 +3237,7 @@ async function renderSheetPage(id, copy) {
           </section>
           <section>
             <h3>Sheets</h3>
-            <p class="muted small">A large rack can go over several sheets, as AYK's DWG2586: every sheet draws the whole rack and the wiring of the strings you put on it; strings wired on another sheet are fenced in purple with "Please see sheet N, SSC…, for wiring connections." The title block's Sheet field ("1 OF 14") numbers the first; the next count on.</p>
+            <p class="muted small"><b>Duplicate sheet</b> adds an exact copy of the open sheet as the next sheet (all wiring, title block, notes and moves); change the copy on its own, for example tick another rack under "Racks on this sheet" to draw the racks together. <b>Split strings</b> adds a sheet that wires only the strings you give it (AYK DWG2586): the others are fenced in purple with "Please see sheet N…". The title block's Sheet field of the first sheet ("1 OF 14") numbers it; the next sheets count on. Download PDF puts every sheet in one file.</p>
             <div id="sh-pages"></div>
           </section>
           <section>
@@ -3255,7 +3266,7 @@ async function renderSheetPage(id, copy) {
     const gone = sheetDropStaleEdits(st.edits, wiring, 30 * unit);
     if (gone.length) setTimeout(() => toast(`The wiring changed since ${gone.length === 1 ? 'this cable was' : 'these cables were'} moved on the sheet, so ${gone.length === 1 ? 'it is' : 'they are'} back on the planned route: ${gone.join(', ')}.`), 300);
   }
-  const model = () => ({ flat: flat, bounds: flat.bounds, jbs: jbs, parts: parts, wiring: wiring, settings: st, logo: logo, unit: unit, components: sheetComps, grounds: grounds, ground0: ground0 });
+  const model = () => { const N = numbering(); return { flat: flat, bounds: flat.bounds, jbs: jbs, parts: parts, wiring: wiring, settings: st, logo: logo, unit: unit, components: sheetComps, grounds: grounds, ground0: ground0, sheetNo: { first: N.starts[copy], total: N.total } }; };
   let zoom = 1, P = null, rackKey = '';
   const save = async () => {
     const data = { fields: Object.assign({}, F, { scaleText: undefined, sheetText: undefined }), plugs: st.plugs, edits: st.edits, pages: st.pages, racks: st.racks };
@@ -3307,7 +3318,7 @@ async function renderSheetPage(id, copy) {
       ctx.stroke(rackPath);
     });
   }
-  let page = 1;
+  let page = Math.max(1, Math.min(st.pages.count || 1, +(new URLSearchParams(location.hash.split('?')[1] || '').get('page')) || 1));
   function render() {
     const svg = sheetSvgTarget();
     page = Math.min(page, sheetPagesOf(st, wiring).count);
@@ -3324,55 +3335,68 @@ async function renderSheetPage(id, copy) {
     await save();
     renderSheetPage(id, copy);
   });
-  /* ---- copies of the sheet ---- */
-  $('sh-dup').onclick = async () => {
+  /* ---- duplicated sheets: an exact copy of the open sheet, added as the next sheet ---- */
+  const duplicate = async () => {
     await save();
     const src = JSON.parse(JSON.stringify(copy ? cad.sheetCopies[copy - 1] : cad.sheet || {}));
-    src.name = `Copy ${cad.sheetCopies.length + 1}`;
-    cad.sheetCopies.push(src);
-    await save();
-    toast(`Sheet duplicated as "${src.name}". Tick the other racks there to draw them beside ${project.name}.`);
-    location.hash = `#/sheet/${id}/${cad.sheetCopies.length}`;
-  };
-  if ($('sh-copy-name')) $('sh-copy-name').onchange = async e => { cad.sheetCopies[copy - 1].name = e.target.value.trim() || `Copy ${copy}`; await save(); };
-  document.querySelectorAll('[data-copy-del]').forEach(b => b.onclick = async () => {
-    const k = +b.dataset.copyDel, c = cad.sheetCopies[k - 1];
-    if (!confirm(`Delete "${c.name || 'Copy ' + k}"? Its title block, racks and cable moves are deleted for good. The main sheet is not touched.`)) return;
-    cad.sheetCopies.splice(k - 1, 1);
+    delete src.name;
+    cad.sheetCopies.splice(copy, 0, src);
     project.updated_at = new Date().toISOString();
     try { await localPutProject(project); } catch (e) { say('Could not save: ' + e.message, 'warn'); return; }
-    if (k === copy) location.hash = `#/sheet/${id}`;
-    else if (k < copy) location.hash = `#/sheet/${id}/${copy - 1}`;
-    else renderSheetPage(id, copy);
-  });
+    const n = numbering().starts[copy] + (st.pages.count || 1);
+    toast(`Sheet ${n} added: an exact copy. Change it on its own (another rack, notes, title block).`);
+    location.hash = `#/sheet/${id}/${copy + 1}`;
+  };
+  /* go to a sheet of the rack by its place in the list: [doc, page] */
+  const goSheet = (d, k) => {
+    if (d === copy) { page = k; render(); return; }
+    location.hash = `#/sheet/${id}${d ? '/' + d : ''}${k > 1 ? '?page=' + k : ''}`;
+  };
   function drawPages() {
     const pg = sheetPagesOf(st, wiring), n = pg.count;
-    const num = k => sheetNumber(F, k, n).n;
-    $('sh-page-nav').innerHTML = n > 1 ? `<button class="btn btn-ghost btn-sm" data-page-go="${page - 1}" ${page <= 1 ? 'disabled' : ''} title="Previous sheet (Left arrow or Page Up)">‹</button>
-      <select id="sh-page" aria-label="Sheet">${Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${i + 1 === page ? 'selected' : ''}>Sheet ${num(i + 1)}</option>`).join('')}</select>
-      <button class="btn btn-ghost btn-sm" data-page-go="${page + 1}" ${page >= n ? 'disabled' : ''} title="Next sheet (Right arrow or Page Down)">›</button>` : '';
+    const N = numbering();
+    const num = k => N.starts[copy] + k - 1;
+    /* every sheet of the rack: [doc, page, number] */
+    const all = [];
+    N.counts.forEach((c, d) => { for (let k = 1; k <= (d === copy ? n : c); k++) all.push([d, k, N.starts[d] + k - 1]); });
+    const at = all.findIndex(x => x[0] === copy && x[1] === page);
+    $('sh-page-nav').innerHTML = all.length > 1 ? `<button class="btn btn-ghost btn-sm" data-all-go="${at - 1}" ${at <= 0 ? 'disabled' : ''} title="Previous sheet (Left arrow or Page Up)">‹</button>
+      <select id="sh-page" aria-label="Sheet">${all.map((x, i) => `<option value="${i}" ${i === at ? 'selected' : ''}>Sheet ${x[2]}</option>`).join('')}</select>
+      <button class="btn btn-ghost btn-sm" data-all-go="${at + 1}" ${at >= all.length - 1 ? 'disabled' : ''} title="Next sheet (Right arrow or Page Down)">›</button>` : '';
     const away = [];
     for (let k = 1; k <= n; k++) if (k !== page) {
       const names = wiring.strings.filter(s => pg.of[s.name] === k).map(s => s.name).sort((x, y) => String(x).localeCompare(String(y), undefined, { numeric: true }));
       if (names.length) away.push({ k: k, key: page + ':' + k, names: names });
     }
     $('sh-pages').innerHTML = `
-      <div class="sh-page-tabs">${Array.from({ length: n }, (_, i) => `<button class="btn btn-sm ${i + 1 === page ? 'btn-primary' : 'btn-ghost'}" data-page-go="${i + 1}">Sheet ${num(i + 1)}</button>`).join('')}
-        <button class="btn btn-ghost btn-sm" id="sh-page-add" title="Add a sheet: the rack is copied onto it; then choose the strings it wires">+ Add sheet</button></div>
+      <div class="sh-page-tabs">${all.map((x, i) => `<button class="btn btn-sm ${i === at ? 'btn-primary' : 'btn-ghost'}" data-all-go="${i}">Sheet ${x[2]}</button>`).join('')}
+        <button class="btn btn-ghost btn-sm" id="sh-dup" title="Add an exact copy of this sheet as the next sheet">${n > 1 ? `Duplicate sheets ${num(1)}–${num(n)}` : `Duplicate sheet ${num(1)}`}</button>
+        <button class="btn btn-ghost btn-sm" id="sh-page-add" title="Add a sheet that wires only the strings you give it; the others are fenced in purple">+ Split strings</button></div>
+      ${copy ? `<p class="muted small">Sheet${n > 1 ? `s ${num(1)}–${num(n)} are a copy` : ` ${num(1)} is a copy`}: change it on its own. <button class="btn btn-ghost btn-xs" id="sh-copy-del">Delete this copy</button></p>` : ''}
       ${n > 1 ? `<table class="sh-page-table"><thead><tr><th>String</th><th>Wired on</th></tr></thead><tbody>${wiring.strings.map(s => `<tr><td>${esc(s.name)}</td><td><select data-page-of="${esc(s.name)}">${Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${pg.of[s.name] === i + 1 ? 'selected' : ''}>Sheet ${num(i + 1)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
         ${away.length ? `<h4>Notes on sheet ${num(page)}</h4>${away.map(w => `<label class="sh-field sh-see"><span>${esc(w.names.join(', '))} (sheet ${num(w.k)})</span><textarea rows="2" data-see="${w.key}" placeholder="Please see sheet ${num(w.k)}, ${esc(w.names.join(' & '))}, for wiring connections.">${esc((st.pages.notes || {})[w.key] || '')}</textarea></label>`).join('')}<p class="muted small">Leave a note empty for AYK's wording. Drag a note on the sheet to move it.</p>` : ''}
         <button class="btn btn-ghost btn-sm" id="sh-page-del">Delete sheet ${num(page)}</button>`
       : '<p class="muted small">One sheet: every string is wired on it. Add a sheet to split the wiring.</p>'}`;
     document.querySelectorAll('[data-page-go]').forEach(b => b.onclick = () => { const k = +b.dataset.pageGo; if (k >= 1 && k <= n) { page = k; render(); } });
-    if ($('sh-page')) $('sh-page').onchange = e => { page = +e.target.value; render(); };
+    document.querySelectorAll('[data-all-go]').forEach(b => b.onclick = () => { const x = all[+b.dataset.allGo]; if (x) goSheet(x[0], x[1]); });
+    if ($('sh-page')) $('sh-page').onchange = e => { const x = all[+e.target.value]; if (x) goSheet(x[0], x[1]); };
+    $('sh-dup').onclick = duplicate;
+    if ($('sh-copy-del')) $('sh-copy-del').onclick = async () => {
+      if (!confirm(`Delete ${n > 1 ? `sheets ${num(1)}–${num(n)}` : `sheet ${num(1)}`}? This copy (its racks, notes and moves) is deleted for good; the other sheets are not touched.`)) return;
+      cad.sheetCopies.splice(copy - 1, 1);
+      project.updated_at = new Date().toISOString();
+      try { await localPutProject(project); } catch (e) { say('Could not save: ' + e.message, 'warn'); return; }
+      location.hash = copy > 1 ? `#/sheet/${id}/${copy - 1}` : `#/sheet/${id}`;
+    };
     /* keyboard: Page Up / Left arrow = previous sheet, Page Down / Right arrow = next */
     if (WF.sheetKeys) document.removeEventListener('keydown', WF.sheetKeys);
     WF.sheetKeys = ev => {
       if (!$('sh-page-nav')) { document.removeEventListener('keydown', WF.sheetKeys); WF.sheetKeys = null; return; }
       if (ev.ctrlKey || ev.metaKey || ev.altKey || /INPUT|TEXTAREA|SELECT/.test((ev.target && ev.target.tagName) || '')) return;
       const d = { PageUp: -1, ArrowLeft: -1, PageDown: 1, ArrowRight: 1 }[ev.key];
-      if (!d || page + d < 1 || page + d > n) return;
-      ev.preventDefault(); page += d; render();
+      const x = d && all[at + d];
+      if (!x) return;
+      ev.preventDefault(); goSheet(x[0], x[1]);
     };
     document.addEventListener('keydown', WF.sheetKeys);
     $('sh-page-add').onclick = () => {
@@ -4035,10 +4059,20 @@ async function renderSheetPage(id, copy) {
     const btn = $('sh-pdf');
     btn.disabled = true; btn.textContent = 'Making the PDF…';
     try {
-      const bytes = await sheetPdf(model());
+      /* every sheet of the rack in one file: its own sheets, then each duplicated sheet */
+      await save();
+      const N = numbering(), list = [];
+      for (let d = 0; d <= cad.sheetCopies.length; d++) {
+        if (d === copy) { list.push(model()); continue; }
+        const s2 = sheetSettings(d ? cad.sheetCopies[d - 1] : cad.sheet, project.name);
+        const R2 = await racksFor(s2.racks);
+        list.push({ flat: R2.flat, bounds: R2.flat.bounds, jbs: R2.jbs, parts: R2.parts, wiring: R2.wiring, settings: s2, logo: logo, unit: unit, components: R2.sheetComps, grounds: R2.grounds, ground0: R2.ground0, sheetNo: { first: N.starts[d], total: N.total } });
+      }
+      const bytes = await sheetPdf(list);
       const name = ((F.docNumber ? F.docNumber + ' ' : '') + (F.designNumber ? F.designNumber + ' ' : '') + 'Wiring Diagram').replace(/[\\/:*?"<>|]+/g, '-');
       download(name + '.pdf', bytes, 'application/pdf');
-      say(`PDF ready: ${(bytes.length / 1e6).toFixed(1)} MB, A3, scale 1:${P.scale}.`, 'cad-ok');
+      const pagesN = N.counts.reduce((a, b) => a + b, 0);
+      say(`PDF ready: ${pagesN} sheet${pagesN === 1 ? '' : 's'}, ${(bytes.length / 1e6).toFixed(1)} MB, A3.`, 'cad-ok');
     } catch (e) { say('Could not make the PDF: ' + e.message, 'warn'); }
     btn.disabled = false; btn.textContent = 'Download PDF';
   };
