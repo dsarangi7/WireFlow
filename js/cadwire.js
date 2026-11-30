@@ -939,8 +939,8 @@ function cadwPlanString(st, cols, jb, pair, placed, gapUse, jbName, tray) {
         crossings += pre.reduce((n, z) => n + cadwCrossings(pw[i], z), 0);
         for (let j = i + 1; j < pw.length; j++) crossings += cadwCrossings(pw[i], pw[j]);
       }
-      /* the other ways each power cable could go, for the engineer to choose on the sheet */
-      for (const j of J) { if (j.kind === 'power' && j.opts) j.ways = cadwWays(j._all || j.opts, j.pts); delete j._cands; delete j._lanes; delete j._all; }
+      /* the other ways each cable could go (power and communication), for the engineer to choose on the sheet */
+      for (const j of J) { if (j.opts) j.ways = cadwWays(j._all || j.opts, j.pts); delete j._cands; delete j._lanes; delete j._all; }
       for (const o of cables) o.ways = cadwWays(o._cands.map(x => x.c.pts), o.pts);
       lanesUsed.clear();
       for (const [x, set] of base) lanesUsed.set(x, new Set(set));
@@ -1268,7 +1268,7 @@ function cadWireSave(plan, key) {
     key: key, pair: plan.pair, custom: !!plan.custom, generated: new Date().toISOString(),
     crossings: plan.crossings.slice(), portHits: (plan.portHits || []).slice(), warnings: plan.warnings.slice(),
     cables: plan.cables.map(c => ({ id: c.id, ssc: c.ssc, kind: c.kind, from: c.from, to: c.to, curve: !!c.curve, link: c.link, pts: c.pts.map(p => [r(p[0]), r(p[1])]),
-      ways: c.kind === 'power' && c.ways && c.ways.length ? c.ways.map(w => ({ curve: !!w.curve, pts: w.pts.map(p => [r(p[0]), r(p[1])]) })) : undefined })),
+      ways: c.ways && c.ways.length ? c.ways.map(w => ({ curve: !!w.curve, pts: w.pts.map(p => [r(p[0]), r(p[1])]) })) : undefined })),
     strings: plan.strings.map(st => ({ name: st.name, tag: st.tag, modules: st.modules.map(m => m.id),
       labels: st.labels.map(l => ({ id: l.id, text: l.text, x: r(l.x), y: r(l.y) })) })),
     outline: plan.outline.map(o => ({ ssc: o.ssc, segs: o.segs.map(sg => sg.map(p => [r(p[0]), r(p[1])])) })),

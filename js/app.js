@@ -3178,7 +3178,7 @@ async function renderSheetPage(id) {
             <label class="cad-wire-show"><input type="checkbox" id="sh-plugs" ${st.plugs ? 'checked' : ''}> Customer power plugs A / B (Note 2) on every junction box</label>
             <label class="sh-field" title="The title block always says SCALE: NTS; this only sets how large the rack is drawn on the A3 sheet"><span>Rack size on sheet</span><select id="sh-scale"><option value="auto">Fit the sheet</option>${SHEET_SCALES.map(v => `<option value="${v}" ${String(F.scale) === String(v) ? 'selected' : ''}>1:${v}</option>`).join('')}</select></label>
             <p class="muted small"><b>Look closely:</b> the <b>mouse wheel</b> zooms in where the pointer is (or + / −, 0 fits the sheet) · drag the paper to move around · click a crossing in the list to zoom to it.</p>
-            <p class="muted small"><b>Edit the wiring:</b> <b>double-click</b> a power cable to send it <b>another way</b> (each way shows its length and crossings) or to draw it <b>straight</b>, <b>bent</b> or <b>curved</b> ·<b>pull a cable</b>: across a section to move it, along a section to move the next bend (so it takes a new bend round a port), near a terminal to step it aside (a short stub stays in the terminal) · drag a curved cable sideways to change its curve · <b>Shift + double-click</b> a bent cable to add a bend there · <b>right-click</b> a cable to put it back as planned. Labels, the Note 2 label and the grounding-point label can be dragged too.</p>
+            <p class="muted small"><b>Edit the wiring:</b> <b>double-click</b> any cable (power or communication) to send it <b>another way</b> (each way shows its length and crossings) or to draw it <b>straight</b>, <b>bent</b> or <b>curved</b> ·<b>pull a cable</b>: across a section to move it, along a section to move the next bend (so it takes a new bend round a port), near a terminal to step it aside (a short stub stays in the terminal) · drag a curved cable sideways to change its curve · <b>Shift + double-click</b> a bent cable to add a bend there · <b>right-click</b> a cable to put it back as planned. Labels, the Note 2 label and the grounding-point label can be dragged too.</p>
             <p class="small" id="sh-cross" role="status"></p>
             <ul class="sh-xlist" id="sh-xlist"></ul>
             <button class="btn btn-ghost btn-sm" id="sh-reset">Undo all moves</button>
@@ -3752,17 +3752,17 @@ async function renderSheetPage(id) {
     const cur = st.edits.cables[cab.id] || cab.pts;
     const same = (a, b) => a.length === b.length && a.every((p, i) => Math.abs(p[0] - b[i][0]) < 1e-3 && Math.abs(p[1] - b[i][1]) < 1e-3);
     /* the planned route first, then the other ways the planner found */
-    const ways = cab.kind === 'power' ? [{ pts: cab.pts, curve: !!cab.curve, planned: true }].concat(cab.ways || []) : [];
+    const ways = [{ pts: cab.pts, curve: !!cab.curve, planned: true }].concat(cab.ways || []);
     const wayRows = ways.map((w, i) => {
-      const n = crossingsWith(cab, w.pts);
+      /* only power cables must not cross; communication cables may */
+      const n = cab.kind === 'power' ? crossingsWith(cab, w.pts) : 0;
       return `<button type="button" class="sh-way ${same(w.pts, cur) ? 'on' : ''}" data-way="${i}">
         <span>${w.planned ? 'As planned' : 'Way ' + i}</span><span>${metres(w.pts)}</span>
-        <span class="${n ? 'warn' : 'cad-ok'}">${n ? n + ' crossing' + (n === 1 ? '' : 's') : 'no crossing'}</span></button>`;
+        ${cab.kind === 'power' ? `<span class="${n ? 'warn' : 'cad-ok'}">${n ? n + ' crossing' + (n === 1 ? '' : 's') : 'no crossing'}</span>` : '<span class="muted">communication</span>'}</button>`;
     }).join('');
     const pop = document.createElement('div');
     pop.className = 'cad-pop sh-pop'; pop.id = 'sh-shape';
-    const waysHtml = cab.kind !== 'power' ? ''
-      : cab.ways ? `<p class="muted small">Send it another way (point at one to see it):</p><div class="sh-ways">${wayRows}</div>`
+    const waysHtml = cab.ways && cab.ways.length ? `<p class="muted small">Send it another way (point at one to see it):</p><div class="sh-ways">${wayRows}</div>`
       : `<p class="muted small">No other ways stored for this cable. On the drawing page press <b>Draw the wiring again</b> (your numbering is kept), then come back.</p>`;
     const shapeHtml = `<p class="muted small">Draw this cable as:</p>
       <div class="sh-shape-row">${[['straight', 'Straight'], ['bent', 'Bent'], ['curved', 'Curved']].map(([k, t]) =>
