@@ -3,7 +3,7 @@
  * Hash router: #/ product page (the home page; the WireFlow logo goes there) ·
  * #/app the two diagram cards ("Open WireFlow") ·
  * Wiring diagram: #/wiring projects · #/folder/<id> racks of a project ·
- *   #/cad/<id> rack view (teach, confirm, number) · #/sheet/<id> wiring sheet (PDF) ·
+ *   #/cad/<id> rack view (teach, confirm, number) · #/sheet/<id>[/<copy>] wiring sheet (PDF) ·
  *   #/example the example rack
  * Electrical diagram: #/electrical projects · #/efolder/<id> diagrams of a project ·
  *   #/elec/<id> system setup · #/elecsheets/<id> its sheets: check, edit, export the PDF
@@ -119,7 +119,7 @@ async function route() {
     if (h === '#/account') { renderAccount(); return; }
   }
   if (h.startsWith('#/cad/')) { renderCadPage(+h.split('/')[2]); return; }
-  if (h.startsWith('#/sheet/')) { renderSheetPage(+h.split('/')[2]); return; }
+  if (h.startsWith('#/sheet/')) { renderSheetPage(+h.split('/')[2], +(h.split('/')[3] || 0)); return; }
   if (h.startsWith('#/folder/')) { renderDashboard(decodeURIComponent(h.split('/')[2] || '') || undefined); return; }
   if (h.startsWith('#/efolder/')) { renderElecDashboard(decodeURIComponent(h.split('/')[2] || '') || undefined); return; }
   if (h.startsWith('#/elecsheets/')) { renderElecSheetsPage(+h.split('/')[2].split('?')[0]); return; }
@@ -751,7 +751,7 @@ async function wfUploadLocal(local, progress) {
     if (!cad) continue;
     let changed = false;
     for (const r of cad.remoteSscs || []) { r.rack = mapId(r.rack); changed = true; }
-    if (cad.sheet && Array.isArray(cad.sheet.racks) && cad.sheet.racks.length) { cad.sheet.racks = cad.sheet.racks.map(mapId); changed = true; }
+    for (const sh of [cad.sheet].concat(cad.sheetCopies || [])) if (sh && Array.isArray(sh.racks) && sh.racks.length) { sh.racks = sh.racks.map(mapId); changed = true; }
     if (cad.wiring) { cad.wiring = JSON.parse(JSON.stringify(cad.wiring).replace(/"key":"(\d+):/g, (m, n) => '"key":"' + mapId(+n) + ':')); changed = true; }
     if (changed) await wfRemoteStore.put(p);
   }
@@ -3109,7 +3109,11 @@ async function openExampleRack() {
   location.replace('#/cad/' + project.id);
 }
 
-async function renderSheetPage(id) {
+/* copy > 0: a duplicate of the rack's wiring sheet (cad.sheetCopies[copy - 1]), with its own
+   title block, racks, sheets and cable moves, so one rack can have its own sheet and also a
+   sheet with the project's other racks beside it */
+async function renderSheetPage(id, copy) {
+  copy = copy > 0 ? copy : 0;
   shell('<div class="loading">Opening the wiring sheet…</div>', 'dash');
   let project, record;
   try { project = await localProject(id); record = await localGetUnderlay(id); } catch (e) {}
@@ -3125,7 +3129,10 @@ async function renderSheetPage(id) {
   const partsOf = c2 => (c2.components || []).filter(c => c.kind === 'ssc' || c.kind === 'msm').map(c => ({
     id: 'part:' + cadCompKey(c), text: cadCompLabel(c, c2.labels || {}), x: (c.x0 + c.x1) / 2, y: c.y0 + (c.y1 - c.y0) * 0.62 }));
   let parts = partsOf(cad);
-  const st = sheetSettings(cad.sheet, project.name);
+  cad.sheetCopies = cad.sheetCopies || [];
+  if (copy && !cad.sheetCopies[copy - 1]) { location.replace(`#/sheet/${id}`); return; }
+  const st = sheetSettings(copy ? cad.sheetCopies[copy - 1] : cad.sheet, project.name);
+  const copyName = copy ? cad.sheetCopies[copy - 1].name || `Copy ${copy}` : '';
   /* other racks of the same project drawn beside this one (AYK DWG2586 sheet 2: Rack 2 and Rack 3) */
   const projectRacks = project.folder ? (await localProjects()).filter(p => p.underlay_kind === 'cad' && p.folder === project.folder && p.id !== project.id)
     .sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true })) : [];
@@ -3159,7 +3166,7 @@ async function renderSheetPage(id) {
     <div class="cad-page sh-page">
       <header class="cad-head">
         <a class="back" href="#/cad/${id}">← Drawing</a>
-        <h1>${esc(project.name)} · wiring sheet</h1>
+        <h1>${esc(project.name)} · wiring sheet${copy ? ' · ' + esc(copyName) : ''}</h1>
         <span class="chip">A3 · PDF</span>
         <div class="cad-tools">
           <span id="sh-page-nav"></span>
@@ -3182,6 +3189,16 @@ async function renderSheetPage(id) {
             <p class="small" id="sh-cross" role="status"></p>
             <ul class="sh-xlist" id="sh-xlist"></ul>
             <button class="btn btn-ghost btn-sm" id="sh-reset">Undo all moves</button>
+          </section>
+          <section>
+            <h3>Copies of this sheet</h3>
+            <p class="muted small">Duplicate the sheet with all its wiring, title block and moves. The copy is edited on its own: tick the other racks there to have this rack's own sheet and also a sheet with the racks together.</p>
+            <ul class="sh-copies">
+              <li>${copy ? `<a href="#/sheet/${id}">Main sheet</a>` : '<b>Main sheet</b> (open)'}</li>
+              ${cad.sheetCopies.map((c, i) => `<li>${i + 1 === copy ? `<input type="text" id="sh-copy-name" value="${esc(c.name || 'Copy ' + (i + 1))}" maxlength="40" aria-label="Name of this copy"> (open)` : `<a href="#/sheet/${id}/${i + 1}">${esc(c.name || 'Copy ' + (i + 1))}</a>`}
+                <button class="btn btn-ghost btn-xs" data-copy-del="${i + 1}" title="Delete this copy">×</button></li>`).join('')}
+            </ul>
+            <button class="btn btn-ghost btn-sm" id="sh-dup">Duplicate this sheet</button>
           </section>
           <section>
             <h3>Racks on this sheet</h3>
@@ -3225,7 +3242,9 @@ async function renderSheetPage(id) {
   const model = () => ({ flat: flat, bounds: flat.bounds, jbs: jbs, parts: parts, wiring: wiring, settings: st, logo: logo, unit: unit, components: sheetComps, grounds: grounds, ground0: ground0 });
   let zoom = 1, P = null, rackKey = '';
   const save = async () => {
-    cad.sheet = { fields: Object.assign({}, F, { scaleText: undefined, sheetText: undefined }), plugs: st.plugs, edits: st.edits, pages: st.pages, racks: st.racks };
+    const data = { fields: Object.assign({}, F, { scaleText: undefined, sheetText: undefined }), plugs: st.plugs, edits: st.edits, pages: st.pages, racks: st.racks };
+    if (copy) cad.sheetCopies[copy - 1] = Object.assign({ name: cad.sheetCopies[copy - 1].name || `Copy ${copy}` }, data);
+    else cad.sheet = data;
     project.updated_at = new Date().toISOString();
     try { await localPutProject(project); } catch (e) { say('Could not save: ' + e.message, 'warn'); }
   };
@@ -3287,7 +3306,28 @@ async function renderSheetPage(id) {
     const rid = +cb.dataset.rack;
     st.racks = cb.checked ? st.racks.concat([rid]) : st.racks.filter(x => x !== rid);
     await save();
-    renderSheetPage(id);
+    renderSheetPage(id, copy);
+  });
+  /* ---- copies of the sheet ---- */
+  $('sh-dup').onclick = async () => {
+    await save();
+    const src = JSON.parse(JSON.stringify(copy ? cad.sheetCopies[copy - 1] : cad.sheet || {}));
+    src.name = `Copy ${cad.sheetCopies.length + 1}`;
+    cad.sheetCopies.push(src);
+    await save();
+    toast(`Sheet duplicated as "${src.name}". Tick the other racks there to draw them beside ${project.name}.`);
+    location.hash = `#/sheet/${id}/${cad.sheetCopies.length}`;
+  };
+  if ($('sh-copy-name')) $('sh-copy-name').onchange = async e => { cad.sheetCopies[copy - 1].name = e.target.value.trim() || `Copy ${copy}`; await save(); };
+  document.querySelectorAll('[data-copy-del]').forEach(b => b.onclick = async () => {
+    const k = +b.dataset.copyDel, c = cad.sheetCopies[k - 1];
+    if (!confirm(`Delete "${c.name || 'Copy ' + k}"? Its title block, racks and cable moves are deleted for good. The main sheet is not touched.`)) return;
+    cad.sheetCopies.splice(k - 1, 1);
+    project.updated_at = new Date().toISOString();
+    try { await localPutProject(project); } catch (e) { say('Could not save: ' + e.message, 'warn'); return; }
+    if (k === copy) location.hash = `#/sheet/${id}`;
+    else if (k < copy) location.hash = `#/sheet/${id}/${copy - 1}`;
+    else renderSheetPage(id, copy);
   });
   function drawPages() {
     const pg = sheetPagesOf(st, wiring), n = pg.count;

@@ -797,3 +797,6 @@ select.cad-need { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245, 158, 11
 .wf-copy { cursor: copy; border-bottom: 1px dashed #94a3b8; }
 .wf-del { color: #b91c1c; }
 .wf-users { width: 760px; }
+.sh-copies { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 4px; }
+.sh-copies li { display: flex; align-items: center; gap: 6px; }
+.sh-copies input { flex: 1; min-width: 0; }
