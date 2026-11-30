@@ -3138,10 +3138,11 @@ async function renderSheetPage(id, copy) {
   st.racks = st.racks.filter(rid => projectRacks.some(p => p.id === rid));
   const base = { flat: flat, wiring: wiring, jbs: jbs, parts: parts };
   /* the rack, with the other racks a sheet draws beside it (its settings' racks) */
-  async function racksFor(racks) {
+  async function racksFor(racks, shifts) {
     let flat = base.flat, wiring = base.wiring, jbs = base.jbs, parts = base.parts;
-    let sheetComps = cad.components || [], grounds = [], ground0 = null;
+    let sheetComps = cad.components || [], grounds = [], ground0 = null, layout = null;
     const rackSkipped = [];
+    rackBoxes = [];
     racks = racks.filter(rid => projectRacks.some(p => p.id === rid));
     if (racks.length) {
     const list = [{ key: 'r' + project.id, name: project.name, flat: flat, wiring: wiring, components: cad.components || [], parts: parts, jbs: jbs, unit: sheetUnit(cad.components) }];
@@ -3153,17 +3154,19 @@ async function renderSheetPage(id, copy) {
       list.push({ key: 'r' + rid, name: p.name, flat: f, wiring: (c2.wiring && c2.wiring.plan) || null, components: c2.components || [], parts: partsOf(c2), jbs: (c2.components || []).filter(c => c.kind === 'jb'), unit: sheetUnit(c2.components) });
     }
     if (list.length > 1) {
-      const M = sheetMergeRacks(list, 600);
-      flat = M.flat; wiring = M.wiring; jbs = M.jbs; sheetComps = M.components; grounds = M.grounds; ground0 = M.ground0;
+      const M = sheetMergeRacks(list, 600, shifts);
+      rackBoxes = M.racks.map(r => ({ key: r.key, name: r.name, b: r.bounds, unit: list[0].unit }));
+      flat = M.flat; wiring = M.wiring; jbs = M.jbs; sheetComps = M.components; grounds = M.grounds; ground0 = M.ground0; layout = M.layoutBounds;
       /* each rack's name above it, as DWG2586 */
       const u0 = list[0].unit;
       parts = M.parts.concat(M.racks.map(r => ({ id: 'rack:' + r.key, text: r.name, x: (r.bounds.minX + r.bounds.maxX) / 2, y: r.bounds.maxY + 150 * u0, size: 4.5, color: '#111827', bold: false })));
     }
     }
-    return { flat, wiring, jbs, parts, sheetComps, grounds, ground0, rackSkipped };
+    return { flat, wiring, jbs, parts, sheetComps, grounds, ground0, rackSkipped, layout: layout || flat.bounds };
   }
-  let sheetComps, grounds, ground0, rackSkipped;
-  ({ flat, wiring, jbs, parts, sheetComps, grounds, ground0, rackSkipped } = await racksFor(st.racks));
+  let sheetComps, grounds, ground0, rackSkipped, layout, rackBoxes = [];
+  ({ flat, wiring, jbs, parts, sheetComps, grounds, ground0, rackSkipped, layout } = await racksFor(st.racks, st.edits.rackShifts));
+  const myBoxes = rackBoxes;
   /* the rack's sheets in order: its own sheets, then each duplicated sheet's; the title block's
      SHEET field ("1 OF 1") of the rack's own sheet numbers the first, the rest count on */
   const docs = () => [copy ? cad.sheet || {} : null].concat(cad.sheetCopies).map((d, i) => (i === copy ? { pages: st.pages } : d || {}));
@@ -3223,6 +3226,7 @@ async function renderSheetPage(id, copy) {
               <button class="btn btn-ghost btn-sm" data-sh-add="text">Text</button>
               <button class="btn btn-ghost btn-sm" data-sh-tool="box" title="Drag on the sheet to draw a dashed box">Box</button>
               <button class="btn btn-ghost btn-sm" data-sh-tool="line" title="Drag on the sheet to draw a line (Shift keeps it straight across or down)">Line</button>
+              <button class="btn btn-ghost btn-sm" data-sh-tool="arrow" title="Drag from where the text goes to the part it points at; then type the text">Arrow</button>
             </div>
             <p class="muted small" id="sh-tool-hint"></p>
             <div id="sh-hidden"></div>
@@ -3266,7 +3270,7 @@ async function renderSheetPage(id, copy) {
     const gone = sheetDropStaleEdits(st.edits, wiring, 30 * unit);
     if (gone.length) setTimeout(() => toast(`The wiring changed since ${gone.length === 1 ? 'this cable was' : 'these cables were'} moved on the sheet, so ${gone.length === 1 ? 'it is' : 'they are'} back on the planned route: ${gone.join(', ')}.`), 300);
   }
-  const model = () => { const N = numbering(); return { flat: flat, bounds: flat.bounds, jbs: jbs, parts: parts, wiring: wiring, settings: st, logo: logo, unit: unit, components: sheetComps, grounds: grounds, ground0: ground0, sheetNo: { first: N.starts[copy], total: N.total } }; };
+  const model = () => { const N = numbering(); return { flat: flat, bounds: layout, jbs: jbs, parts: parts, wiring: wiring, settings: st, logo: logo, unit: unit, components: sheetComps, grounds: grounds, ground0: ground0, sheetNo: { first: N.starts[copy], total: N.total } }; };
   let zoom = 1, P = null, rackKey = '';
   const save = async () => {
     const data = { fields: Object.assign({}, F, { scaleText: undefined, sheetText: undefined }), plugs: st.plugs, edits: st.edits, pages: st.pages, racks: st.racks };
@@ -3651,7 +3655,7 @@ async function renderSheetPage(id, copy) {
   const itemExists = id => !!addedOf(id) || !!$('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`) || !!(st.edits.hidden || {})[id];
   const nameOf = id => id === 'notes' ? 'Notes' : id === 'ground' ? 'Grounding Point label' : id === 'note2' ? 'Note 2 label'
     : /^legend:/.test(id) ? 'Legend line' : /^see:/.test(id) ? '"Please see sheet" note' : /^rack:/.test(id) ? 'Rack name'
-    : /^part:/.test(id) ? 'SSC / MSM name' : addedOf(id) ? { text: 'Added text', box: 'Added box', line: 'Added line' }[addedOf(id).kind] : 'Module label';
+    : /^part:/.test(id) ? 'SSC / MSM name' : addedOf(id) ? { text: 'Added text', box: 'Added box', line: 'Added line', arrow: 'Arrow' }[addedOf(id).kind] : 'Module label';
   /* the words now shown: the engineer's, else the sheet's own */
   const wordsOf = id => {
     if (/^see:/.test(id)) { const el = $('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`); return el ? el.textContent : ''; }
@@ -3670,7 +3674,7 @@ async function renderSheetPage(id, copy) {
     $('sh-hidden').querySelectorAll('[data-unhide]').forEach(b => b.onclick = () => { remember(); delete st.edits.hidden[b.dataset.unhide]; render(); save(); showShSel(); });
     if (!shSel) { box.innerHTML = '<p class="muted small">Nothing selected.</p>'; return; }
     const a = addedOf(shSel);
-    if (a && a.kind !== 'text') {
+    if (a && a.kind !== 'text' && a.kind !== 'arrow') {
       box.innerHTML = `<p class="small"><b>${esc(nameOf(shSel))}</b></p>
         ${a.kind === 'line' ? `<label class="cad-wire-show"><input type="checkbox" id="sh-sel-arrow" ${a.arrow ? 'checked' : ''}> Arrow at the end</label>
         <label class="cad-wire-show"><input type="checkbox" id="sh-sel-solid" ${a.solid ? 'checked' : ''}> Solid line</label>` : ''}
@@ -3681,6 +3685,9 @@ async function renderSheetPage(id, copy) {
       const edited = a || /^see:/.test(shSel) ? false : (st.edits.texts || {})[shSel] != null;
       box.innerHTML = `<p class="small"><b>${esc(nameOf(shSel))}</b></p>
         <textarea id="sh-sel-text" rows="${shSel === 'notes' ? 8 : 3}" class="sh-sel-text">${esc(a ? a.text || '' : wordsOf(shSel))}</textarea>
+        ${a && a.kind === 'arrow' ? `<label class="sh-field"><span>Kind</span><select id="sh-sel-style">${[['callout', 'Callout: arrow with text on a line'], ['arrow', 'Arrow with text'], ['double', 'Double arrow']].map(([k, t]) => `<option value="${k}" ${(a.style || 'callout') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+          <label class="sh-field"><span>Colour</span><select id="sh-sel-color">${[['#111', 'Black'], ['#e11d1d', 'Red'], ['#2563eb', 'Blue'], ['#16a34a', 'Green'], ['#7c3aed', 'Purple']].map(([k, t]) => `<option value="${k}" ${(a.color || '#111') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+          <label class="cad-wire-show"><input type="checkbox" id="sh-sel-dashed" ${a.dashed ? 'checked' : ''}> Dashed</label>` : ''}
         ${a ? `<label class="sh-field"><span>Size (mm)</span><input type="number" id="sh-sel-size" min="1" max="8" step="0.1" value="${a.size || 2.6}"></label>
           <label class="cad-wire-show"><input type="checkbox" id="sh-sel-bold" ${a.bold ? 'checked' : ''}> Bold</label>` : ''}
         <div class="ed-add">
@@ -3697,6 +3704,9 @@ async function renderSheetPage(id, copy) {
       };
       if ($('sh-sel-size')) $('sh-sel-size').onchange = e => { remember(); a.size = Math.max(1, Math.min(8, +e.target.value || 2.6)); render(); save(); };
       if ($('sh-sel-bold')) $('sh-sel-bold').onchange = e => { remember(); a.bold = e.target.checked; render(); save(); };
+      if ($('sh-sel-style')) $('sh-sel-style').onchange = e => { remember(); a.style = e.target.value; render(); save(); };
+      if ($('sh-sel-color')) $('sh-sel-color').onchange = e => { remember(); a.color = e.target.value; render(); save(); };
+      if ($('sh-sel-dashed')) $('sh-sel-dashed').onchange = e => { remember(); a.dashed = e.target.checked; render(); save(); };
       if ($('sh-sel-reset')) $('sh-sel-reset').onclick = () => { remember(); delete st.edits.texts[shSel]; render(); save(); showShSel(); };
     }
     $('sh-sel-del').onclick = delShSel;
@@ -3726,11 +3736,18 @@ async function renderSheetPage(id, copy) {
     shTool = shTool === t ? null : t;
     document.querySelectorAll('[data-sh-tool]').forEach(b => b.classList.toggle('btn-primary', b.dataset.shTool === shTool));
     $('sh-tool-hint').textContent = shTool === 'rack' ? '' : shTool ? `Drag on the sheet to draw the ${shTool}. Esc stops.` : '';
-    if (shTool === 'rack') say('Drag on the sheet to move the whole rack. Esc or the button again stops.');
+    if (shTool === 'rack') say(myBoxes.length > 1 ? 'Press on one rack and drag it: only that rack moves. Esc or the button again stops.' : 'Drag on the sheet to move the whole rack. Esc or the button again stops.');
     svgEl.classList.toggle('sh-drawing', !!shTool);
   };
   document.querySelectorAll('[data-sh-tool]').forEach(b => b.onclick = () => setShTool(b.dataset.shTool));
-  $('sh-rack-centre').onclick = () => { if (!st.edits.rackShift) return; remember(); delete st.edits.rackShift; render(); save(); say('Rack back in the middle of the drawing area.'); };
+  $('sh-rack-centre').onclick = async () => {
+    if (!st.edits.rackShift && !st.edits.rackShifts) return;
+    remember();
+    const many = !!st.edits.rackShifts;
+    delete st.edits.rackShift; delete st.edits.rackShifts;
+    if (many) { await save(); renderSheetPage(id, copy); return; }
+    render(); save(); say('Rack back in the middle of the drawing area.');
+  };
   const editKeys = ev => {
     if (!$('sh-sel')) { document.removeEventListener('keydown', editKeys); return; }
     if (/INPUT|TEXTAREA|SELECT/.test((ev.target && ev.target.tagName) || '')) return;
@@ -3750,6 +3767,16 @@ async function renderSheetPage(id, copy) {
   let drag = null;
   svgEl.addEventListener('pointerdown', ev => {
     const s0 = toSheet(ev);
+    if (shTool === 'rack' && ev.button === 0 && myBoxes.length > 1) {
+      /* several racks: the one under the pointer moves on its own (a dashed outline follows) */
+      const d0 = drawingPt(s0), r = myBoxes.find(q => d0[0] >= q.b.minX && d0[0] <= q.b.maxX && d0[1] >= q.b.minY && d0[1] <= q.b.maxY);
+      if (!r) { say('Press on a rack to move it.'); return; }
+      remember();
+      drag = { kind: 'onerack', r: r, start: s0, dx: 0, dy: 0 };
+      try { svgEl.setPointerCapture(ev.pointerId); } catch (err) {}
+      ev.preventDefault();
+      return;
+    }
     if (shTool === 'rack' && ev.button === 0) {
       remember();
       drag = { kind: 'rack', x: ev.clientX, y: ev.clientY, orig: (st.edits.rackShift || [0, 0]).slice(), raf: 0 };
@@ -3817,6 +3844,14 @@ async function renderSheetPage(id, copy) {
       return;
     }
     if (drag.kind === 'pick') return;
+    if (drag.kind === 'onerack') {
+      const s1 = toSheet(ev), b = drag.r.b;
+      drag.dx = s1[0] - drag.start[0]; drag.dy = s1[1] - drag.start[1]; drag.moved = Math.hypot(drag.dx, drag.dy) > 0.5;
+      const old = document.getElementById('sh-draw-preview'); if (old) old.remove();
+      const x = P.X(b.minX) + drag.dx, y = P.Y(b.minY) + drag.dy;
+      $('sh-g').insertAdjacentHTML('beforeend', `<rect id="sh-draw-preview" x="${x}" y="${y}" width="${(b.maxX - b.minX) * P.k}" height="${(b.maxY - b.minY) * P.k}" fill="rgba(37,99,235,.06)" stroke="#2563eb" stroke-width="0.4" stroke-dasharray="1.6 1.1"/>`);
+      return;
+    }
     if (drag.kind === 'rack') {
       /* screen pixels to sheet mm (Y up on the sheet) */
       const pxmm = $('sh-paper').getBoundingClientRect().width / A3_W;
@@ -3877,6 +3912,21 @@ async function renderSheetPage(id, copy) {
     svgEl.classList.remove('sh-panning');
     if (d.kind === 'pan') { if (shSel) { shSel = null; showShSel(); } return; }
     if (d.kind === 'pick') { pickSh(d.id); return; }
+    if (d.kind === 'onerack') {
+      const old = document.getElementById('sh-draw-preview'); if (old) old.remove();
+      if (!d.moved) { history.pop(); $('sh-undo').disabled = !history.length; return; }
+      /* sheet mm -> real mm of the rack; its moved cables and labels go with it */
+      const scale = P.scale, mx = d.dx * scale, my = d.dy * scale, du = [d.dx / P.k, d.dy / P.k];
+      const key = d.r.key, first = myBoxes[0].key === key;
+      const mine = id => first ? !/^r\d+:/.test(id) : id.startsWith(key + ':');
+      for (const id of Object.keys(st.edits.cables || {})) if (mine(id)) st.edits.cables[id] = st.edits.cables[id].map(p => [p[0] + du[0], p[1] + du[1]]);
+      for (const id of Object.keys(st.edits.labels || {})) if (mine(id) && Array.isArray(st.edits.labels[id])) st.edits.labels[id] = [st.edits.labels[id][0] + du[0], st.edits.labels[id][1] + du[1]];
+      st.edits.rackShifts = Object.assign({}, st.edits.rackShifts);
+      const o = st.edits.rackShifts[key] || [0, 0];
+      st.edits.rackShifts[key] = [Math.round((o[0] + mx) * 10) / 10, Math.round((o[1] + my) * 10) / 10];
+      save().then(() => { renderSheetPage(id, copy); setTimeout(() => toast(`${d.r.name} moved. "Centre the rack" puts every rack back.`), 400); });
+      return;
+    }
     if (d.kind === 'rack') { if (d.raf) cancelAnimationFrame(d.raf); if (!d.moved) { history.pop(); $('sh-undo').disabled = !history.length; return; } render(); save(); say('Rack moved. "Centre the rack" puts it back.', 'cad-ok'); return; }
     if (d.kind === 'draw') {
       const old = document.getElementById('sh-draw-preview'); if (old) old.remove();
@@ -3885,9 +3935,11 @@ async function renderSheetPage(id, copy) {
       const r = v => Math.round(v * 100) / 100;
       const a = { id: newId(), page: page, kind: d.tool, x: r(d.start[0]), y: r(d.start[1]), x2: r(d.end[0]), y2: r(d.end[1]) };
       if (d.tool === 'line') a.arrow = true;
+      if (d.tool === 'arrow') { a.style = 'callout'; a.text = 'Text'; a.size = 2.6; }
       st.edits.added = (st.edits.added || []).concat([a]);
       render(); save(); pickSh(a.id);
-      say(d.tool === 'box' ? 'Box added. Drag it to move it; Delete removes it.' : 'Line added, with an arrow at the end you drew to. Drag it to move it; Delete removes it.', 'cad-ok');
+      say(d.tool === 'box' ? 'Box added. Drag it to move it; Delete removes it.' : d.tool === 'arrow' ? 'Arrow added, pointing where you let go. Type its text and choose its kind on the right.' : 'Line added, with an arrow at the end you drew to. Drag it to move it; Delete removes it.', 'cad-ok');
+      if (d.tool === 'arrow') { const ta = $('sh-sel-text'); if (ta) { ta.focus(); ta.select(); } }
       return;
     }
     if (!d.moved) { if (d.edit || d.kind === 'added') pickSh(d.edit || d.id); return; }
@@ -4065,8 +4117,8 @@ async function renderSheetPage(id, copy) {
       for (let d = 0; d <= cad.sheetCopies.length; d++) {
         if (d === copy) { list.push(model()); continue; }
         const s2 = sheetSettings(d ? cad.sheetCopies[d - 1] : cad.sheet, project.name);
-        const R2 = await racksFor(s2.racks);
-        list.push({ flat: R2.flat, bounds: R2.flat.bounds, jbs: R2.jbs, parts: R2.parts, wiring: R2.wiring, settings: s2, logo: logo, unit: unit, components: R2.sheetComps, grounds: R2.grounds, ground0: R2.ground0, sheetNo: { first: N.starts[d], total: N.total } });
+        const R2 = await racksFor(s2.racks, s2.edits.rackShifts);
+        list.push({ flat: R2.flat, bounds: R2.layout, jbs: R2.jbs, parts: R2.parts, wiring: R2.wiring, settings: s2, logo: logo, unit: unit, components: R2.sheetComps, grounds: R2.grounds, ground0: R2.ground0, sheetNo: { first: N.starts[d], total: N.total } });
       }
       const bytes = await sheetPdf(list);
       const name = ((F.docNumber ? F.docNumber + ' ' : '') + (F.designNumber ? F.designNumber + ' ' : '') + 'Wiring Diagram').replace(/[\\/:*?"<>|]+/g, '-');

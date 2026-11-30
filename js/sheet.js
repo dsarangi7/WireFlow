@@ -58,9 +58,11 @@ function sheetSettings(saved, name) {
  * Every further rack is scaled to the first rack's drawing units and set gapMm (real mm) to the
  * right of the one before, bottoms level; its ids get the rack's key, so its edits stay its own,
  * and an SSC name another rack already has is given the rack's name ("Rack 3 SSC1").
- * Returns one model: { flat, jbs, parts, wiring, components, ground0, grounds, racks }.
+ * shifts: { key: [x, y] } real mm the engineer moved a rack by (each rack on its own); the racks
+ * are first laid out as if none had moved, so moving one never moves another.
+ * Returns one model: { flat, jbs, parts, wiring, components, ground0, grounds, racks, layoutBounds }.
  */
-function sheetMergeRacks(racks, gapMm) {
+function sheetMergeRacks(racks, gapMm, shifts) {
   const u0 = racks[0].unit > 0 ? racks[0].unit : 1;
   const out = { flat: { polylines: [], circles: [], texts: [], bounds: null }, jbs: [], parts: [], components: [], grounds: [], racks: [],
     wiring: { cables: [], strings: [], outline: [], crossings: [], portHits: [], warnings: [] } };
@@ -69,7 +71,8 @@ function sheetMergeRacks(racks, gapMm) {
   racks.forEach((r, i) => {
     const B = r.flat.bounds, k = u0 / (r.unit > 0 ? r.unit : 1);
     const dx = i ? right + gapMm * u0 - B.minX * k : 0, dy = i ? floor - B.minY * k : 0;
-    const X = x => x * (i ? k : 1) + dx, Y = y => y * (i ? k : 1) + dy, sc = i ? k : 1;
+    const sh = (shifts && shifts[r.key]) || [0, 0], sx = (+sh[0] || 0) * u0, sy = (+sh[1] || 0) * u0;
+    const X = x => x * (i ? k : 1) + dx + sx, Y = y => y * (i ? k : 1) + dy + sy, sc = i ? k : 1;
     const pt = p => [X(p[0]), Y(p[1])];
     const pre = i ? r.key + ':' : '';
     const box = c => Object.assign({}, c, { id: pre + c.id, x0: X(c.x0), y0: Y(c.y0), x1: X(c.x1), y1: Y(c.y1) });
@@ -79,8 +82,13 @@ function sheetMergeRacks(racks, gapMm) {
     const b = { minX: X(B.minX), minY: Y(B.minY), maxX: X(B.maxX), maxY: Y(B.maxY) };
     const ob = out.flat.bounds;
     out.flat.bounds = ob ? { minX: Math.min(ob.minX, b.minX), minY: Math.min(ob.minY, b.minY), maxX: Math.max(ob.maxX, b.maxX), maxY: Math.max(ob.maxY, b.maxY) } : b;
-    if (i === 0) floor = b.minY;
-    right = b.maxX;
+    /* the racks as laid out before any was moved: the sheet is placed (scale, centre) on these,
+       so moving one rack leaves the others where they are */
+    const lb = { minX: b.minX - sx, minY: b.minY - sy, maxX: b.maxX - sx, maxY: b.maxY - sy }, ol = out.layoutBounds;
+    out.layoutBounds = ol ? { minX: Math.min(ol.minX, lb.minX), minY: Math.min(ol.minY, lb.minY), maxX: Math.max(ol.maxX, lb.maxX), maxY: Math.max(ol.maxY, lb.maxY) } : lb;
+    /* the next rack is placed from where this one stands before it was moved */
+    if (i === 0) floor = b.minY - sy;
+    right = b.maxX - sx;
     out.racks.push({ key: r.key, name: r.name, bounds: b });
     for (const j of r.jbs || []) out.jbs.push(box(j));
     for (const c of r.components || []) out.components.push(box(c));
@@ -630,6 +638,25 @@ function sheetAdded(doc, list, ia) {
       const x = Math.min(a.x, a.x2), y = Math.min(a.y, a.y2), w = Math.abs(a.x2 - a.x), h = Math.abs(a.y2 - a.y);
       doc.rect(x, y, w, h, { w: 0.3, dash: [1.6, 1.1] });
       if (ia) doc.rect(x, y, w, h, { w: 1.6, color: 'transparent', cls: 'sh-added-hit' });
+    } else if (a.kind === 'arrow') {
+      /* an arrow pointing at a part (head at x2,y2), a double arrow, or a callout: text at the tail */
+      const head = (x1, y1, x2, y2) => {
+        const ang = Math.atan2(y2 - y1, x2 - x1), L = 2.2;
+        doc.poly([[x2, y2], [x2 - L * Math.cos(ang - 0.33), y2 - L * Math.sin(ang - 0.33)], [x2 - L * Math.cos(ang + 0.33), y2 - L * Math.sin(ang + 0.33)]], { close: true, fill: a.color || '#111', stroke: false });
+      };
+      const col = a.color || '#111';
+      doc.line(a.x, a.y, a.x2, a.y2, { w: 0.3, color: col, dash: a.dashed ? [1.6, 1.1] : null });
+      head(a.x, a.y, a.x2, a.y2);
+      if (a.style === 'double') head(a.x2, a.y2, a.x, a.y);
+      if (a.text) {
+        const size = a.size || 2.6, lines = String(a.text).split('\n');
+        /* the text sits off the tail, on the side away from the head */
+        const left = a.x2 >= a.x, w = Math.max(...lines.map(t => pdfTextWidth(t, size, !!a.bold)));
+        const tx = left ? a.x - 1 - w : a.x + 1, ty = a.y + (lines.length - 1) * size * 1.3 / 2 - size * 0.35;
+        if (a.style === 'callout') doc.line(left ? tx - 0.5 : a.x, a.y, left ? a.x : tx + w + 0.5, a.y, { w: 0.3, color: col });
+        lines.forEach((t, i) => doc.text(t, tx, ty - i * size * 1.3 + (a.style === 'callout' ? size * 0.55 + 0.4 : 0), { size: size, bold: !!a.bold, color: col }));
+      }
+      if (ia) doc.line(a.x, a.y, a.x2, a.y2, { w: 2, color: 'transparent', cls: 'sh-added-hit' });
     } else if (a.kind === 'line') {
       doc.line(a.x, a.y, a.x2, a.y2, { w: 0.3, dash: a.solid ? null : [1.6, 1.1] });
       if (a.arrow) {
