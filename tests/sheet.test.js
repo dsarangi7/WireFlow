@@ -8,7 +8,7 @@ const zlib = require('zlib');
 const ROOT = path.resolve(__dirname, '..');
 const src = f => fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
 const L = new Function(src('pdf.js') + src('sheet.js') + src('cadwire.js') + src('cad.js') +
-  '\nreturn { sheetMergeRacks, sheetUnit, sheetDropStaleEdits, pdfDoc, pdfTextWidth, sheetSettings, sheetDraw, sheetPdf, sheetSvgTarget, sheetPlace, sheetGroundPoint, cadWirePlan, cadWireSave, cadParseDxf, cadFlatten };')();
+  '\nreturn { sheetMergeRacks, sheetUnit, sheetDropStaleEdits, sheetPlugLeads, pdfDoc, pdfTextWidth, sheetSettings, sheetDraw, sheetPdf, sheetSvgTarget, sheetPlace, sheetGroundPoint, cadWirePlan, cadWireSave, cadParseDxf, cadFlatten };')();
 
 let passed = 0; const failed = [];
 function ok(name, cond, info) { if (cond) passed++; else failed.push(name + (info ? '  [' + info + ']' : '')); console.log((cond ? 'PASS  ' : 'FAIL  ') + name + (info ? '  [' + info + ']' : '')); }
@@ -218,6 +218,25 @@ function checkPdf(bytes) {
     const c3 = checkPdf(full);
     ok('real 111 PDF: valid, with the full rack linework', !c3.issues.length && full.length > 300000, (full.length / 1e6).toFixed(2) + ' MB, ' + (Date.now() - t0) + ' ms');
     fs.writeFileSync(path.join(ROOT, 'prototype-output', 'rack-111-wiring.pdf'), full);
+  }
+
+  {
+    /* customer leads (Note 2): from the end on the side of the tray the box's B+ / B- come up */
+    const jb = { x0: 1000, y0: 2300, x1: 1400, y1: 2380 };
+    const up = x => [{ kind: 'power', pts: [[x, 500], [x, 2340], [1200, 2340]] }];
+    const [fromLeft] = L.sheetPlugLeads([jb], 2700, 1, up(950));
+    const [fromRight] = L.sheetPlugLeads([jb], 2700, 1, up(1450));
+    const [none] = L.sheetPlugLeads([jb], 2700, 1, []);
+    ok('Note 2 leads: a box cabled up the left tray: from its left end', fromLeft.left && fromLeft.a[2][0] === 1014 && fromLeft.b[2][0] === 994);
+    ok('Note 2 leads: a box cabled up the right tray, or not cabled: from its right end', !fromRight.left && fromRight.a[2][0] === 1386 && fromRight.b[2][0] === 1406 && !none.left);
+  }
+  {
+    /* a route moved by hand is dropped once the cable of that name joins other ports */
+    const W = { cables: [{ id: 'S1 M16→M17 power', pts: [[0, 0], [100, 0]] }, { id: 'S1 M1→M2 power', pts: [[0, 50], [0, 150]] }] };
+    const E = { cables: { 'S1 M16→M17 power': [[0, 0], [50, -40], [400, -40]], 'S1 M1→M2 power': [[0, 50], [20, 100], [0, 150]], 'gone': [[1, 1], [2, 2]] }, kinds: { 'S1 M16→M17 power': 'bent' } };
+    const dropped = L.sheetDropStaleEdits(E, W, 30);
+    ok('Stale edit: a moved route whose cable now ends elsewhere is dropped', dropped.join() === 'S1 M16→M17 power' && !E.cables['S1 M16→M17 power'] && !E.kinds['S1 M16→M17 power']);
+    ok('Stale edit: a moved route with the same ends is kept', !!E.cables['S1 M1→M2 power'] && !!E.cables.gone);
   }
 
   console.log('\n' + (failed.length ? 'FAILED ' + failed.length + ':\n  ' + failed.join('\n  ') : 'Sheet/PDF tests passed: ' + passed));

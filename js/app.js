@@ -1133,6 +1133,11 @@ async function renderElecSheetsPage(id) {
             <button class="btn btn-ghost btn-sm" id="ed-reset">Undo every edit on this sheet</button>
           </section>
           <section>
+            <h3>Text size</h3>
+            <label class="sh-field"><span>Notes, legend and labels</span><select id="ed-textsize">${ELEC_TEXT_SCALES.map(([v, t]) => `<option value="${v}" ${(+setup.textScale || 1.25) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+            <p class="muted small">On every sheet. Larger text makes the note boxes taller: drag a box if it now covers something.</p>
+          </section>
+          <section>
             <h3>Title block</h3>
             ${field('docNumber', 'Document no.', 'DWG2527')}${field('rev', 'Rev', '0')}${field('drawnBy', 'Drawn by', 'Name')}
             ${field('checkedBy', 'Checked by', 'Name')}${field('state', 'State', 'Issued for Review')}${field('note', 'Note', 'Initial Released')}
@@ -1311,6 +1316,7 @@ async function renderElecSheetsPage(id) {
   /* ---- sheets ---- */
   const go = n => { if (n < 1 || n > sheets.length || n === cur) return; cur = n; sel = null; showSel(); render(); history.length = history.length; };
   $('ed-sheet').onchange = e => go(+e.target.value);
+  $('ed-textsize').onchange = e => { setup.textScale = +e.target.value; save(); render(); say('Text size changed on every sheet.'); };
   $('ed-prev').onclick = () => go(cur - 1);
   $('ed-next').onclick = () => go(cur + 1);
   $('ed-undo').onclick = undo;
@@ -1412,6 +1418,16 @@ async function renderElecSheetsPage(id) {
       const id = leadEl.dataset.id;
       sel = { id: id, kind: 'lead' }; markSel(); showSel();
       const P = ptsOf(leadEl), i = nearestSeg(P, mx, my);
+      /* pressed on an end of the line: drag it along the line to make the line longer or shorter */
+      const grab = Math.max(1.2, 6 / pxPerMm());
+      const endAt = Math.hypot(P[P.length - 1][0] - mx, P[P.length - 1][1] - my) < grab ? P.length - 1 : Math.hypot(P[0][0] - mx, P[0][1] - my) < grab ? 0 : -1;
+      if (endAt >= 0 && P.length >= 2) {
+        const a = P[endAt], b = P[endAt ? endAt - 1 : 1], L = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+        const lbl = $('sh-g').querySelector(`polyline[data-id="${cssId(id)}"]`);
+        drag = { type: 'end', id: id, P: P, at: endAt, ux: (a[0] - b[0]) / L, uy: (a[1] - b[1]) / L, label: endAt && lbl ? lbl.dataset.end || '' : '', x0: ev.clientX, y0: ev.clientY, moved: false };
+        try { svgEl.setPointerCapture(ev.pointerId); } catch (e) {}
+        return;
+      }
       const { Q, k } = withStubs(P, i);
       const horiz = Math.abs(Q[k][1] - Q[k + 1][1]) < 1e-6;
       drag = { type: 'seg', id: id, Q: Q, k: k, horiz: horiz, x0: ev.clientX, y0: ev.clientY, moved: false };
@@ -1466,6 +1482,16 @@ async function renderElecSheetsPage(id) {
     if (drag.type === 'item') {
       drag.dx = snap(dx); drag.dy = snap(dy);
       $('sh-g').querySelectorAll(`g.el-item[data-id="${cssId(drag.id)}"]`).forEach(g => g.setAttribute('transform', `translate(${drag.dx} ${drag.dy})`));
+    } else if (drag.type === 'end') {
+      /* along the line only: its direction stays, its length changes (at least 1 mm) */
+      const a = drag.P[drag.at], b = drag.P[drag.at ? drag.at - 1 : 1];
+      const L0 = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      const L = Math.max(1, snap(L0 + dx * drag.ux + dy * drag.uy));
+      const Q = drag.P.map(p => p.slice());
+      Q[drag.at] = [b[0] + drag.ux * L, b[1] + drag.uy * L];
+      drag.now = Q; drag.delta = [Q[drag.at][0] - a[0], Q[drag.at][1] - a[1]];
+      setPts(drag.id, Q);
+      if (drag.label) $('sh-g').querySelectorAll(`g.el-item[data-id="${cssId(drag.label)}"]`).forEach(g => g.setAttribute('transform', `translate(${drag.delta[0]} ${drag.delta[1]})`));
     } else if (drag.type === 'seg') {
       const Q = drag.Q.map(p => p.slice()), d = drag.horiz ? snap(dy) : snap(dx);
       for (const j of [drag.k, drag.k + 1]) { if (drag.horiz) Q[j][1] += d; else Q[j][0] += d; }
@@ -1520,6 +1546,10 @@ async function renderElecSheetsPage(id) {
       }
     } else if (d.type === 'seg' && d.now) {
       edPart('path')[d.id] = clean(d.now).flat().map(v => Math.round(v * 1000) / 1000);
+    } else if (d.type === 'end' && d.now) {
+      edPart('path')[d.id] = d.now.flat().map(v => Math.round(v * 1000) / 1000);
+      /* the words at the free end of the line move with it */
+      if (d.label) { const m = edPart('move'), o = m[d.label] || [0, 0]; m[d.label] = [o[0] + d.delta[0], o[1] + d.delta[1]]; }
     }
     save(); render();
   };

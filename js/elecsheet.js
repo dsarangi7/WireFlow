@@ -58,6 +58,11 @@ const ELEC_PLUG = { w: 5.2, h: 14 };   /* a bit larger than P1562's scale (AYK f
 /* every part's name tag is one size, centred on its part */
 const ELEC_TAG_SIZE = 3.4;
 let elecInlineView = null;   /* the P1562 inline connector drawing, set by elecDraw */
+/* how much larger the notes, legend and labels are drawn (setup.textScale, chosen in the sheet
+   editor): 1 = the sizes of DWG2527; AYK found those hard to read (1 Dec 2026), so 1.25 is the default */
+const ELEC_TEXT_SCALES = [[1, 'Normal (as DWG2527)'], [1.25, 'Large'], [1.5, 'Extra large']];
+let elecTextScale = 1.25;
+const elecTS = size => size * elecTextScale;
 
 /* ---------- editing ----------
  * The sheet editor and the PDF draw through the same edit target, so the PDF is exactly what
@@ -109,6 +114,7 @@ function elecEditTarget(inner, ed, interactive) {
       if (o.id) {
         if (hide[o.id]) return api;
         if (path[o.id]) q = path[o.id].slice();
+        else if (/^stub:/.test(o.id)) { for (let i = 0; i < q.length; i += 2) { q[i] += dx; q[i + 1] += dy; } }   /* goes with its connector */
         else if (o.end && mv[o.end]) {
           /* its label was moved: the last leg follows */
           const e = mv[o.end], n = q.length;
@@ -245,7 +251,8 @@ function elecWrap(text, width, size, bold) {
 function elecNoteBox(doc, text, x, top, w, o) {
   o = o || {};
   const draw = (text, id) => {
-    const size = o.size || 2.2, lh = size * 1.32, pad = 1.2;
+    /* AYK's notes (and boxes asked to) follow the chosen text size; small tags in tight spots do not */
+    const size = (o.size || 2.2) * (o.id || o.scale ? elecTextScale : 1), lh = size * 1.32, pad = 1.2;
     const lines = elecWrap(text, w - 2 * pad, size, o.bold);
     const h = lines.length * lh + 2 * pad - (lh - size) + 0.6;
     if (o.fill !== false) doc.rect(x, top - h, w, h, { fill: o.fill || ELEC_CYAN, stroke: false });
@@ -306,16 +313,19 @@ function elecBreak(doc, x, y, color, dash) {
 function elecEnd(doc, x, y, color, text, e) {
   /* the connector (with its name) and its words are two items, so the engineer can move the words
      alone; under the connector a dashed stub: the customer's cable (AYK feedback, 27 Nov 2026) */
-  const stub = 4;
+  /* 8 mm (was 4): long enough to read as the customer's cable (AYK 1 Dec 2026); the engineer can
+     drag its end to make it longer or shorter, and the words below follow */
+  /* shorter (not under 4 mm) where the words below would otherwise run past the frame */
+  const stub = Math.max(4, Math.min(8, y - ELEC_PLUG.h - 1 - pdfTextWidth(text, elecTS(2), false) - ELEC_FRAME - 1.5));
   const plugH = elecItem(doc, 'end:' + text, 'end', null, () => {
     const h = elecPlug(doc, x, y, e ? elecPlugName(e) : []);
-    doc.line(x, y - h, x, y - h - stub, { color: color, w: 0.35, dash: ELEC_CUST });
+    doc.line(x, y - h, x, y - h - stub, { color: color, w: 0.35, dash: ELEC_CUST, id: 'stub:' + text, end: 'label:' + text });
     return h;
   });
   return elecItem(doc, 'label:' + text, 'label', text, t => {
     /* under the connector, reading upwards, centred on the lead (DWG2527) */
-    const w = pdfTextWidth(t, 2, false), top = y - plugH - stub - 1;
-    doc.text(t, x + 0.7, top - w, { size: 2, rot: 90, color: ELEC_INK });
+    const w = pdfTextWidth(t, elecTS(2), false), top = y - plugH - stub - 1;
+    doc.text(t, x + 0.35 + elecTS(0.35), top - w, { size: elecTS(2), rot: 90, color: ELEC_INK });
     return top - w;
   });
 }
@@ -474,7 +484,7 @@ function elecPanelNote(doc, setup, rack, x, top, w, plugs, size) {
   const n = elecNote(setup, 'panel');
   const b = n.trim() ? elecNoteBox(doc, n, x, top, w, { size: size, align: 'center', id: 'note:panel' }) : { x: x, y: top, w: w, h: 0 };
   const name = (rack ? rack + ' ' : '') + 'Signal Inter Connection Panel';
-  const t = elecNoteBox(doc, name, x, b.y, w, { fill: false, frame: '#cbd5e1', size: size, align: 'center' });
+  const t = elecNoteBox(doc, name, x, b.y, w, { fill: false, frame: '#cbd5e1', size: size, align: 'center', scale: true });
   /* the callout points at each inline connector it is about (AYK feedback, 27 Nov 2026) */
   if (plugs && plugs.length) elecLeaders(doc, n.trim() ? b : t, plugs.map(e => [e.x + (e.x < x ? ELEC_PLUG.w / 2 : -ELEC_PLUG.w / 2), e.endY - ELEC_PLUG.h / 2]));
   return { x: x, y: t.y, w: w, h: top - t.y };
@@ -508,16 +518,19 @@ function elecNotesMsm(doc, setup, view) {
 
 /** The cable legend (DWG2527): colour per cable, then dashed and dotted. Top-left at x, top. */
 function elecLegend(doc, x, top, w) {
-  const L = Object.values(ELEC_CABLES), lh = 4.2;
+  const L = Object.values(ELEC_CABLES), lh = 4.2 * Math.max(1, elecTextScale * 0.9);
   const rows = L.map(c => [c.label, { color: c.color, w: 0.6 }])
     .concat([['Solid: AYK harness (rack side of an inline connector)', { color: ELEC_INK, w: 0.4 }],
       ['Dashed: the customer\'s own cable (customer side of an inline connector)', { color: ELEC_INK, w: 0.4, dash: ELEC_CUST }]]);
   const h = rows.length * lh + 3;
+  /* wider (to the left, the right edge stays) when larger text needs it */
+  const need = 14 + Math.max(...rows.map(r => pdfTextWidth(r[0], elecTS(1.9))));
+  if (need > w) { x -= need - w; w = need; }
   doc.rect(x, top - h, w, h, { color: ELEC_INK, w: 0.3 });
   rows.forEach(([label, st], k) => {
     const y = top - 3 - k * lh;
     doc.line(x + 2, y, x + 10, y, st);
-    doc.text(label, x + 12, y - 0.7, { size: 1.9 });
+    doc.text(label, x + 12, y - 0.7, { size: elecTS(1.9) });
   });
   return { x: x, y: top - h, w: w, h: h };
 }
@@ -549,9 +562,9 @@ function elecFigure1(doc, fx, fy) {
   /* names under, with dashed leaders as the technote */
   const lead = { color: '#64748b', w: 0.25, dash: [0.8, 0.8] };
   doc.line(ex, ey - 9, ex - 3, fy + 3, lead);
-  doc.text('RemoteE', ex - 3, fy, { size: 2.6, align: 'center' });
+  doc.text('RemoteE', ex - 3, fy, { size: elecTS(2.6), align: 'center' });
   doc.line(bx + bw - 6, fy + 8, bx + bw - 10, fy + 3, lead);
-  doc.text('Resistor Network', bx + bw - 10, fy, { size: 2.6, align: 'center' });
+  doc.text('Resistor Network', bx + bw - 10, fy, { size: elecTS(2.6), align: 'center' });
   const tw = pdfTextWidth('Figure 1', 2.4, true) + 4;
   elecTag(doc, 'Figure 1', fx + 46 - tw / 2, fy - 9, 2.4);
 }
@@ -593,8 +606,8 @@ function elecNotesInline(doc, setup, inline) {
     elecLeader(doc, tag, g.plugs.length > 1 ? x + w / 2 : x + w - 3, gi % 2 ? y0 : y0 + h, '#64748b');
     x += w + gap;
   }));
-  doc.text('Rack side (AYK harness)', x0, y0 + h + 33, { size: 2, color: '#475569' });
-  doc.text('Customer side (customer makes this cable)', x0, y0 - 34, { size: 2, color: '#475569' });
+  doc.text('Rack side (AYK harness)', x0, y0 + h + 33, { size: elecTS(2), color: '#475569' });
+  doc.text('Customer side (customer makes this cable)', x0, y0 - 34 - elecTS(2) + 2, { size: elecTS(2), color: '#475569' });
   /* the wiring instructions (editable), bottom left */
   const t = elecNote(setup, 'inline');
   if (t.trim()) elecNoteBox(doc, t, 15, 92, 178, { size: 1.75, fill: false, frame: '#22d3ee', id: 'note:inline' });
@@ -635,8 +648,15 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
     doc.poly([col, boxTop - boxH + 1.5, col, tagTop], { color: e.color, w: 0.35, dash: ELEC_CUST, id: 'customer:' + e.text });
     elecNoteBox(doc, e.cable === 'dry-contact' ? 'Client-side Thermal Runaway Status Signal' : 'Client-side Remote Estop', col - 9, tagTop, 18, { fill: ELEC_TAG, size: 1.9, align: 'center' });
   });
-  /* master valves: down through the LP16-7 connectors to the valves */
-  for (const e of of('valve')) {
+  /* master valves (AYK's reference, 1 Dec 2026): the AYK harness down to an inline connector per
+     valve (dashed box: its position is up to the customer); the customer's cable on to the
+     bulkhead inline connectors of the signal inter-connection panel; from there AYK's valve
+     harness through the LP16-7 Female to LP16-7 Male connectors to each master valve */
+  const valves = of('valve').sort((a, b) => a.x - b.x);
+  /* only when the MSM is not in a battery rack of its bank (a rack none of the bank's SSCs is in,
+     AYK 1 Dec 2026); otherwise the valve harness runs straight to the LP16-7 connectors */
+  const msmApart = !setup.sscs.some(c => c.bank === b.id && String(c.rack || '').trim() === String(b.msm.rack || '').trim());
+  if (valves.length && !msmApart) for (const e of valves) {
     doc.poly([e.x, e.y - e.r, e.x, 156], { color: e.color, w: 0.35, id: 'lead:' + e.text });
     elecItem(doc, 'lp16:' + e.port, 'box', null, () => {
       doc.rect(e.x - 5.5, 147, 11, 9, { color: '#64748b', w: 0.25, fill: '#ffffff' });
@@ -644,6 +664,53 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
     });
     doc.poly([e.x, 147, e.x, 140], { color: e.color, w: 0.35, dash: ELEC_CUST });
     elecNoteBox(doc, e.text.replace(/^To /, '').replace(/ · .*/, '').replace(/Master Valve\s*/, 'Master Valve '), e.x - 5.5, 140, 11, { fill: ELEC_TAG, size: 1.9, align: 'center' });
+  }
+  if (valves.length && msmApart) {
+    const { w: pw, h: ph } = ELEC_PLUG, col = valves[0].color;
+    const xs = valves.map(e => e.x), xl = Math.min(...xs), xr = Math.max(...xs);
+    const top1 = 159, top2 = 124, lp = 92, tagTop = 79;
+    const num = e => (String(e.port).match(/\d+/) || [''])[0];
+    const dash = { color: col, w: 0.35, dash: ELEC_DASH };
+    for (const e of valves) doc.poly([e.x, e.y - e.r, e.x, top1], { color: e.color, w: 0.35, id: 'lead:' + e.text });
+    /* the inline connectors on the AYK harness, in a dashed box */
+    const box1 = elecItem(doc, 'valve-inline', 'group', null, () => {
+      for (const e of valves) elecPlug(doc, e.x, top1, ['Master', 'Valve' + num(e)]);
+      doc.rect(xl - pw / 2 - 3.5, top1 - ph - 2, xr - xl + pw + 7, ph + 4, { color: col, w: 0.35, dash: ELEC_DASH });
+      return { x: xl - pw / 2 - 3.5, y: top1 - ph - 2, w: xr - xl + pw + 7, h: ph + 4 };
+    });
+    /* the customer's cable to the panel */
+    for (const e of valves) doc.poly([e.x, top1 - ph, e.x, top2], Object.assign({ id: 'customer:' + e.text }, dash));
+    /* the panel: bulkhead inline connectors (a flange across the middle), in a dashed box */
+    const box2 = elecItem(doc, 'valve-panel', 'group', null, () => {
+      const px = xl - pw / 2 - 6, pwid = xr - xl + pw + 12;
+      doc.rect(px, top2 - ph - 5, pwid, ph + 8, { color: '#64748b', w: 0.3 });
+      doc.rect(px + 2.5, top2 - ph - 2.5, pwid - 5, ph + 3, { color: col, w: 0.35, dash: ELEC_DASH });
+      for (const e of valves) {
+        elecPlug(doc, e.x, top2, []);
+        const fy = top2 - ph / 2 - 2;
+        doc.rect(e.x - pw / 2 - 1.6, fy, pw + 3.2, 4, { color: ELEC_INK, w: 0.25, fill: '#ffffff' });
+        doc.circle(e.x - pw / 2 - 0.8, fy + 2, 0.45, { color: ELEC_INK, w: 0.15 });
+        doc.circle(e.x + pw / 2 + 0.8, fy + 2, 0.45, { color: ELEC_INK, w: 0.15 });
+        doc.text('Master', e.x, fy + 2.3, { size: 1.15, align: 'center', bold: true });
+        doc.text('Valve ' + num(e), e.x, fy + 0.6, { size: 1.15, align: 'center', bold: true });
+      }
+      return { x: px, y: top2 - ph - 5, w: pwid, h: ph + 8 };
+    });
+    /* AYK's valve harness: through the LP16-7 connectors to each master valve */
+    for (const e of valves) {
+      doc.poly([e.x, top2 - ph, e.x, lp], { color: e.color, w: 0.35 });
+      elecItem(doc, 'lp16:' + e.port, 'box', null, () => {
+        doc.rect(e.x - 5.5, lp - 9, 11, 9, { color: '#64748b', w: 0.25, fill: '#ffffff' });
+        ['LP16-7 Female', 'to', 'LP16-7 Male'].forEach((t, i) => doc.text(t, e.x, lp - 2.4 - i * 2.4, { size: 1.25, align: 'center' }));
+      });
+      doc.poly([e.x, lp - 9, e.x, tagTop], { color: e.color, w: 0.35 });
+      elecNoteBox(doc, 'Master Valve ' + num(e), e.x - 5.5, tagTop, 11, { fill: ELEC_TAG, size: 1.9, align: 'center' });
+    }
+    /* callouts at the left, as the reference */
+    const n1 = elecNoteBox(doc, 'Inline connector position to be determined by customer', xl - pw / 2 - 37, top1 - 5, 28, { size: 1.6, fill: '#ffffff', frame: '#cbd5e1', align: 'center', scale: true });
+    if (box1 && box1.x != null) elecLeader(doc, n1, box1.x, box1.y + box1.h / 2, '#334155');
+    const n2 = elecNoteBox(doc, (b.msm.rack ? b.msm.rack + ' ' : '') + 'Signal Inter Connection Panel', xl - pw / 2 - 37, top2 - 2, 28, { size: 1.6, fill: '#ffffff', frame: '#cbd5e1', align: 'center', scale: true });
+    if (box2 && box2.x != null) elecLeader(doc, n2, box2.x, box2.y + box2.h / 2, '#334155');
   }
   /* Ex.FanFB is not in use (DWG2527) */
   const fan = d.ports['Ex.FanFB'];
@@ -856,6 +923,7 @@ function elecDraw(doc0, setup, lib, info, opts) {
   };
   const bankOf = id => setup.banks.find(b => b.id === id);
   elecInlineView = ctx.view('inline', 'side') || null;
+  elecTextScale = ELEC_TEXT_SCALES.some(x => x[0] === +setup.textScale) ? +setup.textScale : 1.25;
   let first = true;
   sheets.forEach(sh => {
     if (opts.only && sh.n !== opts.only) return;
@@ -884,4 +952,4 @@ async function elecPdf(setup, lib, info) {
   return doc.bytes();
 }
 
-if (typeof module !== 'undefined') module.exports = { elecSheetKey, elecEditTarget, elecPathPolys, elecDraw, elecPdf, elecWrap, ELEC_CABLES };
+if (typeof module !== 'undefined') module.exports = { ELEC_TEXT_SCALES, elecSheetKey, elecEditTarget, elecPathPolys, elecDraw, elecPdf, elecWrap, ELEC_CABLES };

@@ -228,14 +228,37 @@ function sheetPlace(bounds, jbs, st, u) {
   return { scale: scale, u: u, k: k, plugTop: plugTop, X: x => ox + x * k, Y: y => oy + y * k, pt: p => [ox + p[0] * k, oy + p[1] * k] };
 }
 
-/** Power plug leads (customer side, Note 2) from the RIGHT end of every junction box. */
-function sheetPlugLeads(jbs, plugTop, u) {
+/** Power plug leads (customer side, Note 2): from the end of each junction box on the side of
+    the tray its B+ / B- cables come up (AYK 1 Dec 2026: a box cabled from the left column tray
+    is connected at its left port). The right end when the box has no cables (DWG2396).
+    cables: the sheet's cables (drawing units), to find the tray each box is cabled from. */
+function sheetJbFromLeft(j, cables) {
+  const cx = (j.x0 + j.x1) / 2;
+  const tol = Math.max(1e-6, (j.x1 - j.x0) * 0.01);
+  for (const c of cables || []) {
+    if (c.kind !== 'power' || !c.pts || c.pts.length < 2) continue;
+    const e = c.pts[c.pts.length - 1];
+    if (e[0] < j.x0 - tol || e[0] > j.x1 + tol || e[1] < j.y0 - tol || e[1] > j.y1 + tol) continue;
+    /* the last long vertical run into the box: the tray it comes up */
+    for (let i = c.pts.length - 2; i >= 0; i--) {
+      const a = c.pts[i], b = c.pts[i + 1];
+      if (Math.abs(a[0] - b[0]) < tol && Math.abs(a[1] - b[1]) > (j.x1 - j.x0) * 0.5) return a[0] < cx;
+    }
+  }
+  return false;
+}
+function sheetPlugLeads(jbs, plugTop, u, cables) {
   u = u > 0 ? u : 1;
-  return jbs.map(j => ({
-    jb: j,
-    a: [[j.x1 - 46 * u, j.y0 + 18 * u], [j.x1 - 14 * u, j.y1 + 42 * u], [j.x1 - 14 * u, plugTop]],
-    b: [[j.x1 - 26 * u, j.y0 + 18 * u], [j.x1 + 6 * u, j.y1 + 42 * u], [j.x1 + 6 * u, plugTop]],
-  }));
+  return jbs.map(j => {
+    const left = sheetJbFromLeft(j, cables);
+    /* the right end's leads, mirrored onto the left end */
+    const X = d => left ? j.x0 + d * u : j.x1 - d * u;
+    return {
+      jb: j, left: left,
+      a: [[X(46), j.y0 + 18 * u], [X(14), j.y1 + 42 * u], [X(14), plugTop]],
+      b: [[X(26), j.y0 + 18 * u], [X(-6), j.y1 + 42 * u], [X(-6), plugTop]],
+    };
+  });
 }
 
 /** Grounding point: the upper hole of the lowest bolt pair on the rack's right-most
@@ -269,7 +292,7 @@ function sheetSvgTarget() {
       const fill = o.fill ? ` fill="${o.fill}"` : '';
       parts.push(`<${tag} points="${d}"${o.stroke === false ? ` fill="${o.fill}" stroke="none"` : strokeAttrs(o).replace(' fill="none"', fill || ' fill="none"')}${attrs(o)}/>`);
       /* wide invisible twin so thin cables are easy to grab in the editor */
-      if (o.hit) parts.push(`<${tag} points="${d}" fill="none" stroke="transparent" stroke-width="2.4" class="sh-hit" data-id="${o.id}"/>`);
+      if (o.hit) parts.push(`<${tag} points="${d}" fill="none" stroke="transparent" stroke-width="2.4" stroke-linecap="round" class="sh-hit" data-id="${o.id}"/>`);
       return api;
     },
     line(x1, y1, x2, y2, o) { return api.poly([x1, y1, x2, y2], o); },
@@ -503,7 +526,7 @@ function sheetDraw(doc, model) {
 
   /* customer power plugs (Note 2) */
   if (st.plugs) {
-    const leads = sheetPlugLeads(model.jbs, P.plugTop, u);
+    const leads = sheetPlugLeads(model.jbs, P.plugTop, u, W ? W.cables.map(c => Object.assign({}, c, { pts: (E.cables && E.cables[c.id]) || c.pts })) : []);
     if (ia) doc.group(true, { cls: 'sh-plugs' });
     for (const l of leads) {
       doc.poly(l.a.map(P.pt), { w: 0.35, color: SHEET_COLORS.plugA });

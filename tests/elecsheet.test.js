@@ -45,6 +45,17 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   ok(t2.filter(t => t === 'B' || t === 'P').join('') === 'BPBP' && t2.includes('Com.P') && t2.includes('Valve'), 'sheet 2: B before P, as P1562');
   const inl = lib.parts.find(p => p.id === 'inline').views[0], perPlug = L.elecPathPolys(inl.d).length;
   ok(perPlug > 50 && calls.filter(c => c[0] === 'poly' && c[1] === 2 && c[2] && c[2].w === 0.1).length === 9 * perPlug, 'sheet 2: each of the nine connectors drawn from the P1562 part (' + perPlug + ' lines each)');
+  /* master valves: straight to the LP16-7 connectors while the MSM is in a rack with its SSCs;
+     through inline connectors and the signal inter-connection panel when it is not (AYK 1 Dec 2026) */
+  ok(texts(3).includes('LP16-7 Female') && !texts(3).includes('Valve1') && !/position to be determined/.test(all(3)), 'MSM sheet: MSM in a rack with its SSCs: valves straight to the LP16-7 connectors');
+  {
+    const s2 = JSON.parse(JSON.stringify(s)); s2.banks[0].msm.rack = 'Control cabinet';
+    const c2 = [];
+    const r2 = { pages: 1, newPage() { this.pages++; return this; }, poly() { return this; }, line() { return this; }, rect() { return this; }, circle() { return this; }, text(t) { c2.push([this.pages, t]); return this; } };
+    L.elecDraw(r2, s2, lib, {});
+    const t3 = c2.filter(c => c[0] === 3).map(c => c[1]).join(' ').replace(/\s+/g, ' ');
+    ok(/Inline connector position to be determined by customer/.test(t3) && /Control cabinet Signal Inter Connection Panel/.test(t3) && /Valve1/.test(t3) && /LP16-7 Female/.test(t3), 'MSM sheet: MSM not in a rack of its SSCs: valves through inline connectors and the panel, then LP16-7');
+  }
   /* sheet 3: MSM with ACDP1 */
   ok(texts(3).includes('To SSC1 CommP · Sheet 4') && texts(3).includes('To SSC4 Estop · Sheet 7'), 'MSM sheet: leads name the SSC and its sheet');
   ok(!texts(3).some(t => /To SSC\d CommB/.test(t)), 'MSM sheet: no backup comm leads');
