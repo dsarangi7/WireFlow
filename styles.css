@@ -808,3 +808,13 @@ select.cad-need { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245, 158, 11
 .sh-paper .sh-added-hit { pointer-events: stroke; }
 .sh-paper svg.sh-drawing, .sh-paper svg.sh-drawing * { cursor: crosshair !important; }
 .sh-sel-text { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; }
+
+/* dashboards: a trash button on every card, and cards that can be dragged into another order */
+.d-trash { position: absolute; top: 10px; right: 10px; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px;
+  border-radius: 8px; border: 1px solid transparent; background: transparent; color: #8a9bb8; cursor: pointer; opacity: .75; }
+.d-trash:hover, .d-trash:focus-visible { color: #f87171; background: rgba(248, 113, 113, .12); border-color: rgba(248, 113, 113, .35); opacity: 1; }
+.d-card-wrap[draggable="true"] { cursor: grab; }
+.d-card-wrap.d-dragging { opacity: .45; }
+.d-card-wrap .d-card-title { padding-right: 34px; }
+.d-card-wrap .d-card-btns { right: 48px; }
+.d-card-wrap:has(.d-card-btns) .d-card-title { padding-right: 160px; }

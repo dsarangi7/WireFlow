@@ -171,6 +171,54 @@ function foldersSave(list) {
   try { wfStorage.setItem(FOLDERS_KEY, JSON.stringify(list)); return true; } catch (e) { return false; }
 }
 function folderLabel(f) { return f ? f.number + (f.name ? ' · ' + f.name : '') : 'Not in a project'; }
+/* the order the engineers dragged cards into (field "order"), else by number / name */
+const wfByOrder = natural => (a, b) => ((a.order != null ? a.order : 1e9) - (b.order != null ? b.order : 1e9)) || natural(a, b);
+const WF_TRASH = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7m-8.5 0 .8 12.2c.1.9.8 1.6 1.7 1.6h5.6c.9 0 1.6-.7 1.7-1.6L18.5 7M10 11v6M14 11v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+/** Cards in `grid` (each with data-sort-id) can be dragged into a new order; onDone gets the ids
+    in their new order once a card is dropped somewhere else. */
+function wfSortable(grid, onDone) {
+  if (!grid) return;
+  const items = () => [...grid.querySelectorAll(':scope > [data-sort-id]')];
+  const start = items().map(e => e.dataset.sortId).join();
+  let dragging = null;
+  for (const el of items()) {
+    el.draggable = true;
+    el.querySelectorAll('a, img').forEach(a => { a.draggable = false; });
+    el.addEventListener('dragstart', e => {
+      dragging = el; el.classList.add('d-dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', el.dataset.sortId); } catch (err) {}
+    });
+    el.addEventListener('dragend', () => {
+      el.classList.remove('d-dragging'); dragging = null;
+      const ids = items().map(x => x.dataset.sortId);
+      if (ids.join() !== start) onDone(ids);
+    });
+  }
+  grid.addEventListener('dragover', e => {
+    if (!dragging) return;
+    e.preventDefault();
+    const over = e.target.closest && e.target.closest('[data-sort-id]');
+    if (!over || over === dragging || over.parentNode !== grid) return;
+    const r = over.getBoundingClientRect();
+    /* left half: before it; right half: after it (rows wrap, so the middle of the card decides) */
+    const before = e.clientX < r.left + r.width / 2;
+    grid.insertBefore(dragging, before ? over : over.nextSibling);
+  });
+  grid.addEventListener('drop', e => { if (dragging) e.preventDefault(); });
+}
+/** Saves a dragged order: folders in the shared folder list, projects (racks, diagrams) one by one. */
+async function wfSaveFolderOrder(ids) {
+  const list = foldersLoad();
+  ids.forEach((id, i) => { const f = list.find(x => x.id === id); if (f) f.order = i; });
+  foldersSave(list);
+}
+async function wfSaveProjectOrder(ids, projects) {
+  for (let i = 0; i < ids.length; i++) {
+    const p = projects.find(x => String(x.id) === ids[i]);
+    if (p && p.order !== i) { p.order = i; await localPutProject(p); }
+  }
+}
 /** "Rack N" after the highest rack number already in the folder. */
 function nextRackName(racks) {
   const nums = racks.map(r => +((String(r.name).match(/^rack\s*(\d+)$/i) || [])[1] || 0));
@@ -307,7 +355,7 @@ async function renderDashboard(folderId) {
   const cadProjects = projects.filter(p => p.underlay_kind === 'cad');
   const known = new Set(folders.map(f => f.id));
   const racksIn = id => cadProjects.filter(p => id ? p.folder === id : !(p.folder && known.has(p.folder)))
-    .sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
+    .sort(wfByOrder((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true })));
   const unfiled = racksIn(null);
   const folder = folderId && folderId !== 'none' ? folders.find(f => f.id === folderId) : null;
   if (folderId && folderId !== 'none' && !folder) { location.replace('#/wiring'); return; }
@@ -325,24 +373,24 @@ async function renderDashboard(folderId) {
     const n = k => comps.filter(c => c.kind === k).length;
     const status = !comps.length ? ['Parts not taught yet', 'idle'] : wired(p) ? ['Wired', 'ok'] : confirmed(p) ? ['Rack confirmed', 'ok'] : ['Needs confirmation', 'warn'];
     const stats = [['modules', n('module')], ['SSCs', n('ssc')], ['JBs', n('jb')], ['ACDPs', n('acdp')], ['MSMs', n('msm')]].filter(x => x[1]);
-    return `<div class="d-card-wrap"><a class="d-card" href="#/cad/${p.id}">
+    return `<div class="d-card-wrap" data-sort-id="${p.id}"><a class="d-card" href="#/cad/${p.id}">
       <div class="d-card-top"><span class="d-file" aria-hidden="true">DXF</span>
         <div class="d-card-title"><b>${esc(p.name)}</b><small>${p.cad_file && p.cad_file.replace(/\.dxf$/i, '') !== p.name ? esc(p.cad_file) + ' · ' : ''}Updated ${esc(when(p))}${p.updated_by ? ' by ' + esc(p.updated_by) : ''}</small></div></div>
       <div class="d-stats">${stats.length ? stats.map(x => `<span><b>${x[1]}</b> ${x[0]}</span>`).join('') : '<span class="muted">Open the drawing and teach one module to start.</span>'}</div>
       <div class="d-status d-status-${status[1]}"><span class="d-dot"></span>${status[0]}</div>
-    </a><div class="d-card-btns"><button type="button" class="d-card-edit" data-edit="${p.id}" title="Rename this rack or move it to another project" aria-label="Rename or move ${esc(p.name)}">Rename / move</button><button type="button" class="d-card-edit d-card-del" data-del-rack="${p.id}" title="Delete this rack" aria-label="Delete ${esc(p.name)}">Delete</button></div></div>`;
+    </a><div class="d-card-btns"><button type="button" class="d-card-edit" data-edit="${p.id}" title="Rename this rack or move it to another project" aria-label="Rename or move ${esc(p.name)}">Rename / move</button></div><button type="button" class="d-trash" data-del-rack="${p.id}" title="Delete this rack" aria-label="Delete ${esc(p.name)}">${WF_TRASH}</button></div>`;
   };
   const folderCard = f => {
     const racks = racksIn(f.id);
     const mods = racks.reduce((n, p) => n + ((p.config && p.config.cad && p.config.cad.components) || []).filter(c => c.kind === 'module').length, 0);
     const last = racks.map(p => p.updated_at || p.created_at).sort().pop() || f.created;
     const nw = racks.filter(wired).length;
-    return `<a class="d-card d-folder" href="#/folder/${esc(f.id)}">
+    return `<div class="d-card-wrap" data-sort-id="${esc(f.id)}"><a class="d-card d-folder" href="#/folder/${esc(f.id)}">
       <div class="d-card-top"><span class="d-file d-file-folder" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
         <div class="d-card-title"><b>${esc(f.number)}</b><small>${f.name ? esc(f.name) + ' · ' : ''}Updated ${esc(when({ updated_at: last }))}</small></div></div>
       <div class="d-stats"><span><b>${racks.length}</b> rack${racks.length === 1 ? '' : 's'}</span>${mods ? `<span><b>${mods}</b> modules</span>` : ''}${elecIn(f.id).length ? `<span><b>${elecIn(f.id).length}</b> electrical</span>` : ''}</div>
       <div class="d-status d-status-${racks.length && nw === racks.length ? 'ok' : racks.length ? 'warn' : 'idle'}"><span class="d-dot"></span>${racks.length ? `${nw} of ${racks.length} wired` : 'No racks yet'}</div>
-    </a>`;
+    </a><button type="button" class="d-trash" data-del-folder="${esc(f.id)}" title="Delete this project" aria-label="Delete project ${esc(f.number)}">${WF_TRASH}</button></div>`;
   };
   const shown = inside ? racksIn(folder ? folder.id : null) : [];
   const head = !inside ? `
@@ -369,7 +417,7 @@ async function renderDashboard(folderId) {
   const list = !inside ? `
       <section class="dash-list" aria-labelledby="list-title">
         <div class="dash-list-head"><h2 id="list-title">Your projects</h2><span>${folders.length} project${folders.length === 1 ? '' : 's'} · ${cadProjects.length} rack${cadProjects.length === 1 ? '' : 's'}</span></div>
-        ${folders.length || unfiled.length ? `<div class="d-grid">${folders.slice().sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true })).map(folderCard).join('')}
+        ${folders.length || unfiled.length ? `<div class="d-grid" id="d-folders">${folders.slice().sort(wfByOrder((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }))).map(folderCard).join('')}
           ${unfiled.length ? `<a class="d-card d-folder d-folder-none" href="#/folder/none">
             <div class="d-card-top"><span class="d-file d-file-old" aria-hidden="true">…</span>
               <div class="d-card-title"><b>Racks not in a project</b><small>Imported before projects · move them into one</small></div></div>
@@ -378,7 +426,7 @@ async function renderDashboard(folderId) {
       </section>` : `
       <section class="dash-list" aria-labelledby="list-title">
         <div class="dash-list-head"><h2 id="list-title">Racks</h2><span>${shown.length} rack${shown.length === 1 ? '' : 's'}</span></div>
-        ${shown.length ? `<div class="d-grid">${shown.map(cadCard).join('')}</div>`
+        ${shown.length ? `<div class="d-grid" id="d-racks">${shown.map(cadCard).join('')}</div>`
           : `<div class="d-empty"><b>No racks in this project yet</b><span>Import the first rack's DXF above.</span></div>`}
       </section>`;
 
@@ -429,7 +477,7 @@ async function renderDashboard(folderId) {
   };
   /* delete a project: its racks go; its electrical diagrams stay, outside any project */
   const delFolderBtn = document.getElementById('dash-del-folder');
-  if (delFolderBtn) delFolderBtn.onclick = async () => {
+  const deleteFolder = async folder => {
     const r = racksIn(folder.id), d = elecIn(folder.id);
     const msg = `Delete project ${folder.number}?\n\n` +
       (r.length ? `Its ${r.length} rack${r.length === 1 ? '' : 's'} (${r.map(p => p.name).join(', ')}) will be deleted for good: drawings, taught parts, numbering, wiring and sheets.\n` : 'It has no rack.\n') +
@@ -440,9 +488,14 @@ async function renderDashboard(folderId) {
       for (const p of d) { delete p.folder; p.updated_at = new Date().toISOString(); await localPutProject(p); }
       foldersSave(foldersLoad().filter(x => x.id !== folder.id));
       toast(`Deleted project ${folder.number}.`);
-      location.hash = '#/wiring';
+      if (location.hash === '#/wiring') renderDashboard(); else location.hash = '#/wiring';
     } catch (e) { toast('Could not delete: ' + e.message, 'error'); }
   };
+  if (delFolderBtn) delFolderBtn.onclick = () => deleteFolder(folder);
+  document.querySelectorAll('[data-del-folder]').forEach(b => b.onclick = ev => { ev.preventDefault(); const f = folders.find(x => x.id === b.dataset.delFolder); if (f) deleteFolder(f); });
+  /* drag a card to put the projects (or a project's racks) in another order */
+  wfSortable(document.getElementById('d-folders'), ids => wfSaveFolderOrder(ids));
+  wfSortable(document.getElementById('d-racks'), ids => wfSaveProjectOrder(ids, cadProjects));
   /* delete one rack */
   document.querySelectorAll('[data-del-rack]').forEach(b => b.onclick = async () => {
     const p = cadProjects.find(x => x.id === +b.dataset.delRack);
@@ -795,30 +848,43 @@ async function renderElecDashboard(folderId) {
   const folder = folderId ? folders.find(f => f.id === folderId) : null;
   if (folderId && !folder) { location.replace('#/electrical'); return; }
   const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
-  const elecIn = id => projects.filter(p => p.underlay_kind === 'elec' && p.folder === id).sort(byName);
-  const racksIn = id => projects.filter(p => p.underlay_kind === 'cad' && p.folder === id).sort(byName);
+  const elecIn = id => projects.filter(p => p.underlay_kind === 'elec' && p.folder === id).sort(wfByOrder(byName));
+  const racksIn = id => projects.filter(p => p.underlay_kind === 'cad' && p.folder === id).sort(wfByOrder(byName));
   const when = p => new Date(p.updated_at || p.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   const folderIcon = '<span class="d-file d-file-folder" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>';
   const folderCard = f => {
     const d = elecIn(f.id), r = racksIn(f.id);
     const done = d.filter(p => p.config && p.config.elec && p.config.elec.confirmed).length;
-    return `<a class="d-card d-folder" href="#/efolder/${esc(f.id)}">
+    return `<div class="d-card-wrap" data-sort-id="${esc(f.id)}"><a class="d-card d-folder" href="#/efolder/${esc(f.id)}">
       <div class="d-card-top">${folderIcon}
         <div class="d-card-title"><b>${esc(f.number)}</b><small>${f.name ? esc(f.name) + ' · ' : ''}Created ${esc(when({ created_at: f.created }))}</small></div></div>
       <div class="d-stats"><span><b>${d.length}</b> electrical diagram${d.length === 1 ? '' : 's'}</span>${r.length ? `<span><b>${r.length}</b> rack${r.length === 1 ? '' : 's'}</span>` : ''}</div>
       <div class="d-status d-status-${d.length && done === d.length ? 'ok' : d.length ? 'warn' : 'idle'}"><span class="d-dot"></span>${d.length ? `${done} of ${d.length} set up` : 'No electrical diagram yet'}</div>
-    </a>`;
+    </a><button type="button" class="d-trash" data-del-folder="${esc(f.id)}" title="Delete this project" aria-label="Delete project ${esc(f.number)}">${WF_TRASH}</button></div>`;
+  };
+  /* a project's racks, shown on its page (open one to see it in the wiring diagram) */
+  const rackCard = p => {
+    const comps = (p.config && p.config.cad && p.config.cad.components) || [];
+    const n = k => comps.filter(c => c.kind === k).length;
+    const wired = !!(p.config && p.config.cad && p.config.cad.wiring && p.config.cad.wiring.plan);
+    const stats = [['modules', n('module')], ['SSCs', n('ssc')], ['ACDPs', n('acdp')], ['MSMs', n('msm')]].filter(x => x[1]);
+    return `<div class="d-card-wrap" data-sort-id="${p.id}"><a class="d-card" href="#/cad/${p.id}">
+      <div class="d-card-top"><span class="d-file" aria-hidden="true">DXF</span>
+        <div class="d-card-title"><b>${esc(p.name)}</b><small>Updated ${esc(when(p))}${p.updated_by ? ' by ' + esc(p.updated_by) : ''}</small></div></div>
+      <div class="d-stats">${stats.length ? stats.map(x => `<span><b>${x[1]}</b> ${x[0]}</span>`).join('') : '<span class="muted">Parts not taught yet</span>'}</div>
+      <div class="d-status d-status-${wired ? 'ok' : comps.length ? 'warn' : 'idle'}"><span class="d-dot"></span>${wired ? 'Wired' : comps.length ? 'Not wired yet' : 'Parts not taught yet'}</div>
+    </a><button type="button" class="d-trash" data-del-rack="${p.id}" title="Delete this rack" aria-label="Delete ${esc(p.name)}">${WF_TRASH}</button></div>`;
   };
   const elecCard = p => {
     const e = (p.config && p.config.elec) || elecNewSetup();
     const sum = elecSummary(e);
     const status = sum.confirmed ? ['Setup confirmed', 'ok'] : sum.banks || sum.sscs ? ['Setup in progress', 'warn'] : ['Not set up yet', 'idle'];
-    return `<div class="d-card-wrap"><a class="d-card" href="#/elec/${p.id}">
+    return `<div class="d-card-wrap" data-sort-id="${p.id}"><a class="d-card" href="#/elec/${p.id}">
       <div class="d-card-top"><span class="d-file d-file-elec" aria-hidden="true">EL</span>
         <div class="d-card-title"><b>${esc(p.name)}</b><small>Updated ${esc(when(p))}${p.updated_by ? ' by ' + esc(p.updated_by) : ''}</small></div></div>
       <div class="d-stats"><span><b>${sum.banks}</b> bank${sum.banks === 1 ? '' : 's'}</span><span><b>${sum.sscs}</b> SSC${sum.sscs === 1 ? '' : 's'}</span></div>
       <div class="d-status d-status-${status[1]}"><span class="d-dot"></span>${status[0]}</div>
-    </a><div class="d-card-btns"><button type="button" class="d-card-edit" data-edit="${p.id}" aria-label="Rename or move ${esc(p.name)}">Rename / move</button><button type="button" class="d-card-edit d-card-del" data-del="${p.id}" title="Delete this electrical diagram" aria-label="Delete ${esc(p.name)}">Delete</button></div></div>`;
+    </a><div class="d-card-btns"><button type="button" class="d-card-edit" data-edit="${p.id}" aria-label="Rename or move ${esc(p.name)}">Rename / move</button></div><button type="button" class="d-trash" data-del="${p.id}" title="Delete this electrical diagram" aria-label="Delete ${esc(p.name)}">${WF_TRASH}</button></div>`;
   };
   const nextElecName = list => list.length ? 'Electrical diagram ' + (list.length + 1) : 'Electrical diagram';
   const dialog = (title, ok, extra) => rackDialog(Object.assign({ title: title, ok: ok, noun: 'Diagram', nextName: nextElecName,
@@ -826,7 +892,8 @@ async function renderElecDashboard(folderId) {
     nameNeeded: 'Give the diagram a name, for example Electrical diagram.', racksIn: id => elecIn(id) }, extra));
 
   const shown = folder ? elecIn(folder.id) : [];
-  const sorted = folders.slice().sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
+  const sorted = folders.slice().sort(wfByOrder((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true })));
+  const racksHere = folder ? racksIn(folder.id) : [];
   shell(`
     <div class="dash">
       <div class="dash-head">
@@ -850,10 +917,14 @@ async function renderElecDashboard(folderId) {
       </ol>`}
       <section class="dash-list" aria-labelledby="list-title">
         ${folder ? `<div class="dash-list-head"><h2 id="list-title">Electrical diagrams</h2><span>${shown.length}</span></div>
-          ${shown.length ? `<div class="d-grid">${shown.map(elecCard).join('')}</div>` : '<div class="d-empty"><b>No electrical diagram in this project yet</b><span>Use "New electrical diagram" above.</span></div>'}`
+          ${shown.length ? `<div class="d-grid" id="d-elecs">${shown.map(elecCard).join('')}</div>` : '<div class="d-empty"><b>No electrical diagram in this project yet</b><span>Use "New electrical diagram" above.</span></div>'}`
         : `<div class="dash-list-head"><h2 id="list-title">Your projects</h2><span>${folders.length} project${folders.length === 1 ? '' : 's'}</span></div>
-          ${folders.length ? `<div class="d-grid">${sorted.map(folderCard).join('')}</div>` : '<div class="d-empty"><b>No projects yet</b><span>Create one with "New electrical diagram": you will be asked for the project number.</span></div>'}`}
+          ${folders.length ? `<div class="d-grid" id="d-folders">${sorted.map(folderCard).join('')}</div>` : '<div class="d-empty"><b>No projects yet</b><span>Create one with "New electrical diagram": you will be asked for the project number.</span></div>'}`}
       </section>
+      ${folder ? `<section class="dash-list" aria-labelledby="racks-title">
+        <div class="dash-list-head"><h2 id="racks-title">Racks</h2><span>${racksHere.length}</span></div>
+        ${racksHere.length ? `<div class="d-grid" id="d-racks">${racksHere.map(rackCard).join('')}</div>` : `<div class="d-empty"><b>No racks in this project yet</b><span><a href="#/folder/${esc(folder.id)}">Import a rack's DXF</a> in the wiring diagram.</span></div>`}
+      </section>` : ''}
     </div>`, 'dash');
 
   const nf = document.getElementById('el-new-folder');
@@ -887,7 +958,7 @@ async function renderElecDashboard(folderId) {
   };
   /* delete a project: its electrical diagrams go; its racks stay in the wiring diagram, outside any project */
   const delFolder = document.getElementById('el-del-folder');
-  if (delFolder) delFolder.onclick = async () => {
+  const deleteFolder = async folder => {
     const d = elecIn(folder.id), r = racksIn(folder.id);
     const msg = `Delete project ${folder.number}?\n\n` +
       (d.length ? `Its ${d.length} electrical diagram${d.length === 1 ? '' : 's'} (${d.map(p => p.name).join(', ')}) will be deleted for good.\n` : 'It has no electrical diagram.\n') +
@@ -898,9 +969,21 @@ async function renderElecDashboard(folderId) {
       for (const p of r) { delete p.folder; p.updated_at = new Date().toISOString(); await localPutProject(p); }
       foldersSave(foldersLoad().filter(x => x.id !== folder.id));
       toast(`Deleted project ${folder.number}.`);
-      location.hash = '#/electrical';
+      if (location.hash === '#/electrical') renderElecDashboard(); else location.hash = '#/electrical';
     } catch (e) { toast('Could not delete: ' + e.message, 'error'); }
   };
+  if (delFolder) delFolder.onclick = () => deleteFolder(folder);
+  document.querySelectorAll('[data-del-folder]').forEach(b => b.onclick = ev => { ev.preventDefault(); const f = folders.find(x => x.id === b.dataset.delFolder); if (f) deleteFolder(f); });
+  document.querySelectorAll('[data-del-rack]').forEach(b => b.onclick = async () => {
+    const p = racksHere.find(x => x.id === +b.dataset.delRack);
+    if (!p || !confirm(`Delete the rack "${p.name}"? Its drawing, taught parts, numbering, wiring and sheets are deleted for good.`)) return;
+    try { await localDeleteProject(p.id); toast(`Deleted "${p.name}".`); renderElecDashboard(folderId); }
+    catch (e) { toast('Could not delete: ' + e.message, 'error'); }
+  });
+  /* drag a card to put the projects, diagrams or racks in another order */
+  wfSortable(document.getElementById('d-folders'), ids => wfSaveFolderOrder(ids));
+  wfSortable(document.getElementById('d-elecs'), ids => wfSaveProjectOrder(ids, shown));
+  wfSortable(document.getElementById('d-racks'), ids => wfSaveProjectOrder(ids, racksHere));
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
     const p = shown.find(x => x.id === +b.dataset.del);
     if (!p || !confirm(`Delete the electrical diagram "${p.name}"? Its setup and sheet edits are deleted for good.`)) return;
