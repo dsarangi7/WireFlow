@@ -229,7 +229,7 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   const choices = L.elecPartChoices(lib);
   ok(choices.some(c => c.part === 'inline') && choices.some(c => c.part === 'msm' && c.view === 'back') && choices.length >= 10, 'every part drawing of the store can be added');
   const pin = L.elecNewPart(lib, 'inline', 'side', 50, 60), pm = L.elecNewPart(lib, 'msm', 'back', 100, 60);
-  ok(pin.w === 5.2 && pin.h === 14 && pm.w === 80 && pm.h > 10 && pm.h < 80, 'an added inline connector is the size of the others; other parts 80 mm wide, in proportion');
+  ok(pin.w === 6.5 && pin.h === 17.5 && pm.w === 80 && pm.h > 10 && pm.h < 80, 'an added inline connector is the size of the others; other parts 80 mm wide, in proportion');
   const ac = [];
   const rec2 = { poly(p) { ac.push(['poly', p]); return this; }, line() { return this; }, rect() { return this; }, circle() { ac.push(['circle']); return this; }, text(t) { ac.push(['text', t]); return this; } };
   L.elecAdded(rec2, { add: [Object.assign({ id: 'add:p' }, pm)] }, lib);

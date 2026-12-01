@@ -54,7 +54,7 @@ function elecPlugName(e) {
   return { comm: ['SSC', 'Com.P'], estop: ['Estop'], valve: ['Master', 'Valve'], 'dry-contact': ['Dry', 'Contact'], 'remote-estop': ['Remote', 'Estop'] }[c] || [];
 }
 /* every inline connector on the sheets is one size, drawn from AYK's P1562 (11.18 x 34.56) */
-const ELEC_PLUG = { w: 5.2, h: 14 };   /* a bit larger than P1562's scale (AYK feedback, 27 Nov 2026) */
+const ELEC_PLUG = { w: 6.5, h: 17.5 };   /* larger than P1562's scale (AYK 27 Nov 2026), a bit larger again so the PDF reads clearly (AYK 1 Dec 2026) */
 /* every part's name tag is one size, centred on its part */
 const ELEC_TAG_SIZE = 3.4;
 /* a name entered as a bare number reads with its kind on the sheet: "1" -> "ACDP1", "Rack 1" */
@@ -356,7 +356,8 @@ function elecPlug(doc, x, top, lines) {
     doc.line(x - w / 2, top - h / 2, x + w / 2, top - h / 2, { color: '#334155', w: 0.25 });
   }
   (lines || []).forEach((t, i, all) => {
-    const size = 1.2, y = top - h / 2 + (all.length - 1) * 0.85 - i * 1.7 - 0.45;
+    /* the words grow with the connector (1.2 mm at the 5.2 mm wide P1562 size) */
+    const k = w / 5.2, size = 1.2 * k, y = top - h / 2 + (all.length - 1) * 0.85 * k - i * 1.7 * k - 0.45 * k;
     const tw = pdfTextWidth(t, size, true);
     doc.rect(x - tw / 2 - 0.3, y - 0.3, tw + 0.6, size + 0.5, { fill: '#ffffff', stroke: false });
     doc.text(t, x, y, { size: size, bold: true, align: 'center', color: ELEC_INK });
@@ -786,12 +787,13 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
       doc.rect(px + 2.5, top2 - ph - 2.5, pwid - 5, ph + 3, { color: col, w: 0.35, dash: ELEC_DASH });
       for (const e of valves) {
         elecPlug(doc, e.x, top2, []);
-        const fy = top2 - ph / 2 - 2;
-        doc.rect(e.x - pw / 2 - 1.6, fy, pw + 3.2, 4, { color: ELEC_INK, w: 0.25, fill: '#ffffff' });
-        doc.circle(e.x - pw / 2 - 0.8, fy + 2, 0.45, { color: ELEC_INK, w: 0.15 });
-        doc.circle(e.x + pw / 2 + 0.8, fy + 2, 0.45, { color: ELEC_INK, w: 0.15 });
-        doc.text('Master', e.x, fy + 2.3, { size: 1.15, align: 'center', bold: true });
-        doc.text('Valve ' + num(e), e.x, fy + 0.6, { size: 1.15, align: 'center', bold: true });
+        /* the panel flange across the middle, with "Master Valve n" on it */
+        const fh = 4.8, fy = top2 - ph / 2 - fh / 2;
+        doc.rect(e.x - pw / 2 - 1.8, fy, pw + 3.6, fh, { color: ELEC_INK, w: 0.25, fill: '#ffffff' });
+        doc.circle(e.x - pw / 2 - 0.9, fy + fh / 2, 0.45, { color: ELEC_INK, w: 0.15 });
+        doc.circle(e.x + pw / 2 + 0.9, fy + fh / 2, 0.45, { color: ELEC_INK, w: 0.15 });
+        doc.text('Master', e.x, fy + fh / 2 + 0.35, { size: 1.5, align: 'center', bold: true });
+        doc.text('Valve ' + num(e), e.x, fy + fh / 2 - 1.65, { size: 1.5, align: 'center', bold: true });
       }
       return { x: px, y: top2 - ph - 5, w: pwid, h: ph + 8 };
     });
@@ -843,8 +845,8 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
       const lane = pb === 'B' ? 163 : 156;
       doc.poly([m.x, m.y - m.r, m.x, lane, q.x, lane, q.x, q.y + q.r], { color: m.color, w: 0.35, dash: elecDashOf(m), id: 'lead:' + m.text });
     }
-    elecDropLeads(doc, acdpEnds.filter(e => /^power-/.test(e.cable) && !/^MSM/.test(e.port)), 64);
-    const ac = elecAcIn(doc, acdpEnds, 64, setup);
+    elecDropLeads(doc, acdpEnds.filter(e => /^power-/.test(e.cable) && !/^MSM/.test(e.port)), 68);
+    const ac = elecAcIn(doc, acdpEnds, 68, setup);
     const acNote = elecNote(setup, 'acPower');
     if (ac && acNote.trim()) {
       const nb = elecNoteBox(doc, acNote, 150, 102, 82, { size: 2, id: 'note:acPower' });
@@ -856,7 +858,7 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
     /* no ACDP drawn here: the MSM power leaves the sheet like any other lead */
     elecDropLeads(doc, ends.filter(e => /^power-/.test(e.cable)), 150);
   }
-  elecPanelNote(doc, setup, b.msm.rack || '', 330, 100, 66);   /* under the yellow arrows */
+  elecPanelNote(doc, setup, b.msm.rack || '', 330, 96, 66);   /* under the yellow arrows */
 }
 
 /** A further ACDP of the bank. */
@@ -872,7 +874,7 @@ function elecAcdpSheet(doc, setup, b, name, ctx) {
     const nb = elecNoteBox(doc, acNote, 300, 200, 100, { size: 2.6, id: 'note:acPower' });
     elecLeaders(doc, nb, ac.plugs);   /* straight at each AC inline connector */
   }
-  elecPanelNote(doc, setup, a.rack || '', 80, 82, 60, ends.filter(e => e.endY));   /* under the yellow arrows */
+  elecPanelNote(doc, setup, a.rack || '', 80, 78.5, 60, ends.filter(e => e.endY));   /* under the yellow arrows */
 }
 
 /** SSC backs (two at most) with their cooling fans. */
@@ -903,7 +905,7 @@ function elecSscSheet(doc, setup, sh, ctx) {
     }
     /* under the yellow arrows; left of the title block where it would reach into it */
     const nx = x0 + 4 + 64 > ELEC_TB.x ? ELEC_TB.x - 66 : x0 + 4;
-    const pn = elecPanelNote(doc, setup, c.rack || '', nx, 55, 64, ends.filter(e => e.endY), 1.6);
+    const pn = elecPanelNote(doc, setup, c.rack || '', nx, 51.5, 64, ends.filter(e => e.endY), 1.6);
     void pn;
   });
 }
