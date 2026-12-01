@@ -318,24 +318,64 @@ function elecEnd(doc, x, y, color, text, e) {
   /* 8 mm (was 4): long enough to read as the customer's cable (AYK 1 Dec 2026); the engineer can
      drag its end to make it longer or shorter, and the words below follow */
   /* shorter (not under 4 mm) where the words below would otherwise run past the frame */
-  const stub = Math.max(4, Math.min(8, y - ELEC_PLUG.h - 1 - pdfTextWidth(text, elecTS(2), false) - ELEC_FRAME - 1.5));
+  const A = elecArrowSize();
+  const stub = Math.max(4, Math.min(8, y - ELEC_PLUG.h - 1 - A.L - ELEC_FRAME - 1.5));
   const plugH = elecItem(doc, 'end:' + text, 'end', null, () => {
     const h = elecPlug(doc, x, y, e ? elecPlugName(e) : []);
     doc.line(x, y - h, x, y - h - stub, { color: color, w: 0.35, dash: ELEC_CUST, id: 'stub:' + text, end: 'label:' + text });
     return h;
   });
   return elecItem(doc, 'label:' + text, 'label', text, t => {
-    /* under the connector, reading upwards, centred on the lead (DWG2527) */
-    const w = pdfTextWidth(t, elecTS(2), false), top = y - plugH - stub - 1;
-    doc.text(t, x + 0.35 + elecTS(0.35), top - w, { size: elecTS(2), rot: 90, color: ELEC_INK });
-    return top - w;
+    /* under the connector, the words inside a yellow arrow (AYK DWG2560, 1 Dec 2026) */
+    const top = y - plugH - stub - 0.6;
+    elecArrow(doc, x, top, t, /^From\b/i.test(String(t)));
+    return top - A.L;
   });
+}
+
+/* the yellow arrow of a lead that goes on to another sheet or part: one size everywhere
+   (also with a larger text size chosen); its words read upwards inside it */
+function elecArrowSize() {
+  const ts = 2, bw = ts + 1.6;
+  return { ts: ts, bw: bw, hw: bw + 2.6, hl: 3, L: 33 };
+}
+/** Vertical yellow arrow, top at `top`, centred on x, A.L long. `up`: the head points up, at
+    the part ("From …"); otherwise down, away from it ("To …"). */
+function elecArrow(doc, x, top, text, up) {
+  const A = elecArrowSize(), b = A.bw / 2, hh = A.hw / 2, bot = top - A.L;
+  const pts = up
+    ? [x, top, x + hh, top - A.hl, x + b, top - A.hl, x + b, bot, x - b, bot, x - b, top - A.hl, x - hh, top - A.hl]
+    : [x, bot, x - hh, bot + A.hl, x - b, bot + A.hl, x - b, top, x + b, top, x + b, bot + A.hl, x + hh, bot + A.hl];
+  doc.poly(pts, { close: true, fill: ELEC_TAG, color: ELEC_INK, w: 0.2 });
+  /* the words centred in the body, smaller only when a long name would not fit */
+  const s0 = up ? top - A.hl : top, s1 = up ? bot : bot + A.hl, room = s0 - s1 - 1.6;
+  const size = Math.min(A.ts, A.ts * room / Math.max(0.1, pdfTextWidth(String(text), A.ts, false)));
+  const tw = pdfTextWidth(String(text), size, false);
+  doc.text(String(text), x + size * 0.36, (s0 + s1) / 2 - tw / 2, { size: size, rot: 90, color: ELEC_INK });
 }
 
 /** The frame, header, "For Review" and AYK's title block of one sheet. */
 function elecFrame(doc, sheet, info) {
   const { w, h } = ELEC_A3, m = ELEC_FRAME;
   doc.rect(m, m, w - 2 * m, h - 2 * m, { color: ELEC_INK, w: 0.5 });
+  /* engineering zone border (as the wiring sheet / AYK drawings): outer line 5 mm out,
+     8 columns numbered 8 … 1 from the left, 6 rows lettered A … F from the bottom */
+  const o = m / 2, thin = { color: ELEC_INK, w: 0.18 }, zs = 2.6;
+  doc.rect(o, o, w - 2 * o, h - 2 * o, { color: ELEC_INK, w: 0.35 });
+  const zw = (w - 2 * m) / 8, rh = (h - 2 * m) / 6;
+  for (let i = 0; i < 8; i++) {
+    const x = m + i * zw;
+    if (i) { doc.line(x, o, x, m, thin); doc.line(x, h - m, x, h - o, thin); }
+    doc.text(String(8 - i), x + zw / 2, o + 1.6, { size: zs, align: 'center', color: ELEC_INK, zone: true });
+    doc.text(String(8 - i), x + zw / 2, h - m + 1.6, { size: zs, align: 'center', color: ELEC_INK, zone: true });
+  }
+  for (let i = 0; i < 6; i++) {
+    const y = m + i * rh;
+    if (i) { doc.line(o, y, m, y, thin); doc.line(w - m, y, w - o, y, thin); }
+    const L = 'ABCDEF'[i];
+    doc.text(L, (o + m) / 2, y + rh / 2 - 1, { size: zs, align: 'center', color: ELEC_INK, zone: true });
+    doc.text(L, w - (o + m) / 2, y + rh / 2 - 1, { size: zs, align: 'center', color: ELEC_INK, zone: true });
+  }
   const head = sheet.kind === 'notes' ? 'Electrical Diagram - Notes' : 'Electrical Diagram - ' + (sheet.bankName || '');
   doc.text(head, m + 5, h - m - 10, { size: 6, color: ELEC_INK });
   doc.rect(m + 5, h - m - 24, pdfTextWidth('For Review', 7) + 6, 11, { color: '#cbd5e1', w: 0.3 });
@@ -753,12 +793,13 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
       const nb = elecNoteBox(doc, acNote, 150, 102, 82, { size: 2, id: 'note:acPower' });
       elecLeaders(doc, nb, ac.plugs);   /* straight at each AC inline connector */
     }
-    elecPanelNote(doc, setup, a.rack || '', 30, 30, 56, acdpEnds.filter(e => e.endY));
+    /* left of the ACDP's yellow arrows, which reach down to the frame */
+    elecPanelNote(doc, setup, a.rack || '', 11.5, 45, 26, acdpEnds.filter(e => e.endY));
   } else {
     /* no ACDP drawn here: the MSM power leaves the sheet like any other lead */
     elecDropLeads(doc, ends.filter(e => /^power-/.test(e.cable)), 150);
   }
-  elecPanelNote(doc, setup, b.msm.rack || '', 330, 116, 66);
+  elecPanelNote(doc, setup, b.msm.rack || '', 330, 100, 66);   /* under the yellow arrows */
 }
 
 /** A further ACDP of the bank. */
@@ -774,7 +815,7 @@ function elecAcdpSheet(doc, setup, b, name, ctx) {
     const nb = elecNoteBox(doc, acNote, 300, 200, 100, { size: 2.6, id: 'note:acPower' });
     elecLeaders(doc, nb, ac.plugs);   /* straight at each AC inline connector */
   }
-  elecPanelNote(doc, setup, a.rack || '', 80, 88, 60, ends.filter(e => e.endY));
+  elecPanelNote(doc, setup, a.rack || '', 80, 82, 60, ends.filter(e => e.endY));   /* under the yellow arrows */
 }
 
 /** SSC backs (two at most) with their cooling fans. */
@@ -803,7 +844,9 @@ function elecSscSheet(doc, setup, sh, ctx) {
         doc.text('Cooling Fan ' + (f + 1), bx + 23, y - 0.9, { size: 2, align: 'center' });
       });
     }
-    const pn = elecPanelNote(doc, setup, c.rack || '', x0 + 4, 63, 64, ends.filter(e => e.endY), 1.6);
+    /* under the yellow arrows; left of the title block where it would reach into it */
+    const nx = x0 + 4 + 64 > ELEC_TB.x ? ELEC_TB.x - 66 : x0 + 4;
+    const pn = elecPanelNote(doc, setup, c.rack || '', nx, 55, 64, ends.filter(e => e.endY), 1.6);
     void pn;
   });
 }

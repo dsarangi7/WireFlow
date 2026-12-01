@@ -79,7 +79,14 @@ function pdfDoc(page) {
       if (flat.length < 4) return api;
       let s = pdfNum(flat[0]) + ' ' + pdfNum(flat[1]) + ' m';
       for (let i = 2; i < flat.length; i += 2) s += ' ' + pdfNum(flat[i]) + ' ' + pdfNum(flat[i + 1]) + ' l';
-      if (o.fill) { style({ color: o.fill }, true); out.push(s + (o.close ? ' h' : '') + (o.stroke === false ? ' f' : '')); if (o.stroke === false) return api; style(o, false); out.push('S'); return api; }
+      if (o.fill) {
+        style({ color: o.fill }, true);
+        if (o.stroke === false) { out.push(s + (o.close ? ' h' : '') + ' f'); return api; }
+        /* filled and outlined: one path, "b" fills it and strokes it closed ("B" open) */
+        style(o, false);
+        out.push(s + (o.close ? ' b' : ' B'));
+        return api;
+      }
       style(o, false);
       out.push(s + (o.close ? ' s' : ' S'));
       return api;

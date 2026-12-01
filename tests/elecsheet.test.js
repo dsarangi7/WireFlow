@@ -24,9 +24,10 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   /* what each sheet draws, recorded through a fake target */
   const calls = [];
   const rec = { pages: 1, newPage() { this.pages++; return this; }, poly(p, o) { calls.push(['poly', this.pages, o, p]); return this; }, line(x1, y1, x2, y2, o) { calls.push(['poly', this.pages, o, [x1, y1, x2, y2]]); return this; }, rect() { return this; },
-    circle() { return this; }, text(t) { calls.push(['text', this.pages, t]); return this; } };
+    circle() { return this; }, text(t, x, y, o) { calls.push([o && o.zone ? 'zone' : 'text', this.pages, t]); return this; } };
   const sheets = L.elecDraw(rec, s, lib, { title: 'S10195 Battery System Electrical Connection Diagram', docNumber: 'DWG2527', rev: '0', drawnBy: 'AYK', date: '2026.11.23' });
   ok(rec.pages === sheets.length && sheets.length === 11, 'one page per sheet (11)');
+  ok(sheets.every(sh => calls.filter(c => c[0] === 'zone' && c[1] === sh.n).map(c => c[2]).join('') === '8877665544332211AABBCCDDEEFF'), 'every sheet has the zone border: 8 … 1 top and bottom, A … F both sides');
   const texts = p => calls.filter(c => c[0] === 'text' && c[1] === p).map(c => c[2]);
   const all = p => texts(p).join(' ').replace(/\s+/g, ' ');
   for (const sh of sheets) ok(texts(sh.n).includes(`Sheet ${sh.n} of 11`), `sheet ${sh.n} numbered in its title block`);
