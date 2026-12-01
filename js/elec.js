@@ -295,6 +295,20 @@ function elecLinkKind(rackA, rackB) {
   return a === b ? 'harness' : 'inline';
 }
 
+/** The engineer's tick (1 Dec 2026): an SSC's cables to its MSM and ACDP go through inline
+    connectors (c.inline true) or are AYK harness all the way (false); not ticked yet, the racks decide. */
+function elecSscLink(c, rack) {
+  if (c && c.inline === true) return 'inline';
+  if (c && c.inline === false) return 'harness';
+  return elecLinkKind(rack, c && c.rack);
+}
+/** The bank's master valves go through the inline connector chain (b.valveInline, the engineer's
+    tick); not ticked yet: when no SSC of the bank is in the MSM's rack. */
+function elecValveInline(setup, b) {
+  if (b.valveInline === true || b.valveInline === false) return b.valveInline;
+  return !setup.sscs.some(c => c.bank === b.id && String(c.rack || '').trim() === String(b.msm.rack || '').trim());
+}
+
 /** Counts shown on cards. */
 function elecSummary(setup) {
   const s = setup || elecNewSetup();
@@ -344,11 +358,11 @@ function elecLinks(setup) {
       out.push({ rule: 'comm-primary', cable: 'comm', bank: b.id,
         from: { part: 'msm', name: b.msm.name, port: 'SSC' + n + 'P' },
         to: { part: 'ssc', name: c.name, port: 'CommP' },
-        link: elecLinkKind(b.msm.rack, c.rack) });
+        link: elecSscLink(c, b.msm.rack) });
       out.push({ rule: 'estop', cable: 'estop', bank: b.id,
         from: { part: 'msm', name: b.msm.name, port: 'Estop' + n },
         to: { part: 'ssc', name: c.name, port: 'Estop' },
-        link: elecLinkKind(b.msm.rack, c.rack) });
+        link: elecSscLink(c, b.msm.rack) });
     });
   }
   /* power: ACDP k feeds SSCs 3k+1 to 3k+3 from its SSC1-3 ports; the first ACDP also feeds
@@ -363,7 +377,7 @@ function elecLinks(setup) {
       f.sscs.slice(0, ELEC_ACDP_SSCS).forEach((c, i) => {
         for (const pb of ['P', 'B']) out.push({ rule: 'ssc-power', cable: 'power-' + pb, bank: b.id,
           from: { part: 'acdp', name: a.name, port: 'SSC' + (i + 1) + pb },
-          to: { part: 'ssc', name: c.name, port: 'Power' + pb }, link: elecLinkKind(a.rack, c.rack) });
+          to: { part: 'ssc', name: c.name, port: 'Power' + pb }, link: elecSscLink(c, a.rack) });
       });
       if (f.msm) for (const pb of ['P', 'B']) out.push({ rule: 'msm-power', cable: 'power-' + pb, bank: b.id,
         from: { part: 'acdp', name: a.name, port: 'MSM' + pb },
@@ -393,4 +407,4 @@ function elecLinks(setup) {
   return out.filter(l => !elecPortBlocked(l.from.part, l.from.port) && !elecPortBlocked(l.to.part, l.to.port));
 }
 
-if (typeof module !== 'undefined') module.exports = { elecMsmDrawing, elecSheets, elecAcdpFeeds, elecUnpoweredSscs, elecFeedText, ELEC_NOTES, elecNote, ELEC_SSCS_PER_SHEET, elecPortBlockedWhy, elecAcdps, elecAcdpsNeeded, ELEC_FAN_CHOICES, ELEC_ACDP_PORTS, ELEC_ACDP_SSCS, ELEC_MSM_MODELS, ELEC_FAN_PINS, ELEC_RULES, elecLinks, ELEC_PARTS, ELEC_NOT_WIRED, elecPortBlocked, ELEC_MSM_SSC_PORTS, ELEC_OPTIONS, elecNewSetup, elecFromRacks, elecBankSscs, elecIssues, elecReady, elecLinkKind, elecSummary, elecCompare };
+if (typeof module !== 'undefined') module.exports = { elecMsmDrawing, elecSheets, elecAcdpFeeds, elecUnpoweredSscs, elecFeedText, ELEC_NOTES, elecNote, ELEC_SSCS_PER_SHEET, elecPortBlockedWhy, elecAcdps, elecAcdpsNeeded, ELEC_FAN_CHOICES, ELEC_ACDP_PORTS, ELEC_ACDP_SSCS, ELEC_MSM_MODELS, ELEC_FAN_PINS, ELEC_RULES, elecLinks, ELEC_PARTS, ELEC_NOT_WIRED, elecPortBlocked, ELEC_MSM_SSC_PORTS, ELEC_OPTIONS, elecNewSetup, elecFromRacks, elecBankSscs, elecIssues, elecReady, elecLinkKind, elecSscLink, elecValveInline, elecSummary, elecCompare };

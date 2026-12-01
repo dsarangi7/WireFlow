@@ -834,3 +834,6 @@ select.cad-need { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245, 158, 11
 /* "Add part": a drawing from the part store, picked from a list */
 .ed-addpart { display: flex; gap: 8px; margin-top: 8px; }
 .ed-addpart select { flex: 1; min-width: 0; }
+/* setup ticks: inline connector per SSC, valves via inline per bank */
+.el-table td.el-tick { text-align: center; white-space: nowrap; }
+.el-table td.el-tick label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }

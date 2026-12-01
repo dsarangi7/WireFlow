@@ -1710,12 +1710,13 @@ async function renderElecPage(id) {
         <p class="muted small">One bank per MSM; its model (3, 6 or 9 SSCs) sets the ports it has. Same rack = AYK supplies the whole harness; different racks = inline connector, with AYK's side drawn solid and the cable the customer makes dashed.</p>
         ${src}
         ${setup.banks.length ? `<div class="el-table-wrap"><table class="el-table">
-          <thead><tr><th>Bank</th><th>MSM</th><th>MSM model</th><th>MSM rack</th><th>ACDPs and their racks <span class="muted">(click what each powers, up to 3 SSCs)</span></th><th>SSCs</th><th></th></tr></thead>
+          <thead><tr><th>Bank</th><th>MSM</th><th>MSM model</th><th>MSM rack</th><th title="Ticked: Valve 1 / 2 go through inline connectors to the customer's master valves (as AYK's reference). Unticked: straight to the master valves.">Valves via inline</th><th>ACDPs and their racks <span class="muted">(click what each powers, up to 3 SSCs)</span></th><th>SSCs</th><th></th></tr></thead>
           <tbody>${setup.banks.map(b => `<tr data-bank="${esc(b.id)}">
             <td><input data-f="name" value="${esc(b.name)}" aria-label="Bank name"></td>
             <td><input data-f="msm.name" value="${esc(b.msm.name)}" placeholder="MSM-1" aria-label="MSM name"></td>
             <td><select data-f="msm.model" aria-label="MSM model"><option value="" ${ELEC_MSM_MODELS[b.msm.model] ? '' : 'selected'}>Choose…</option>${Object.keys(ELEC_MSM_MODELS).map(k => `<option value="${k}" ${String(b.msm.model) === k ? 'selected' : ''}>${k} SSCs</option>`).join('')}</select></td>
             <td><input data-f="msm.rack" value="${esc(b.msm.rack)}" list="el-racks" placeholder="Rack 1" aria-label="MSM rack"></td>
+            <td class="el-tick"><input type="checkbox" data-tick="valves" ${elecValveInline(setup, b) ? 'checked' : ''} aria-label="Master valves through inline connectors for ${esc(b.name)}"></td>
             <td><div class="el-acdps">${acdpRows(b).map(r => `<div class="el-acdp">${feedChips(b)(r)}<span class="el-acdp-row"><input data-acdp="${r.k}" data-af="name" value="${esc(r.a.name || '')}" placeholder="ACDP${r.k + 1}" aria-label="ACDP for ${esc(r.feeds)}"><input data-acdp="${r.k}" data-af="rack" value="${esc(r.a.rack || '')}" list="el-racks" placeholder="Rack 1" aria-label="Rack of the ACDP for ${esc(r.feeds)}"></span></div>`).join('')}
               <span class="el-acdp-acts"><button type="button" class="btn btn-ghost btn-xs" data-acdp-add="1">+ ACDP</button>${elecAcdps(b).some(a => Array.isArray(a.sscs)) || Number.isInteger(b.msmAcdp) ? '<button type="button" class="btn btn-ghost btn-xs" data-acdp-reset="1" title="Back to three SSCs per ACDP, MSM on the first">Reset</button>' : ''}</span></div></td>
             <td class="el-num">${elecBankSscs(setup, b.id).length}${ELEC_MSM_MODELS[b.msm.model] ? ' / ' + ELEC_MSM_MODELS[b.msm.model].sscs : ''}</td>
@@ -1726,17 +1727,17 @@ async function renderElecPage(id) {
       <section class="el-card">
         <div class="el-card-head"><h2>SSCs</h2><button class="btn btn-ghost btn-sm" id="el-add-ssc">Add SSC</button></div>
         ${setup.sscs.length ? `<div class="el-table-wrap"><table class="el-table">
-          <thead><tr><th>SSC</th><th>Rack</th><th>Bank</th><th>Cooling fans</th><th>Modules</th><th>Link to MSM</th><th></th></tr></thead>
+          <thead><tr><th>SSC</th><th>Rack</th><th>Bank</th><th>Cooling fans</th><th>Modules</th><th title="Ticked: this SSC's cables to the MSM and ACDP go through inline connectors (customer side dashed). Unticked: AYK harness all the way.">Inline connector</th><th></th></tr></thead>
           <tbody>${setup.sscs.map(c => {
             const b = setup.banks.find(x => x.id === c.bank);
-            const k = b ? elecLinkKind(c.rack, b.msm.rack) : 'unknown';
+            const k = b ? elecSscLink(c, b.msm.rack) : 'unknown';
             return `<tr data-ssc="${esc(c.id)}">
             <td><input data-f="name" value="${esc(c.name)}" placeholder="SSC1" aria-label="SSC name"></td>
             <td><input data-f="rack" value="${esc(c.rack)}" list="el-racks" placeholder="Rack 1" aria-label="SSC rack"></td>
             <td><select data-f="bank" aria-label="Bank">${bankOpts(c.bank)}</select></td>
             <td><select data-f="fans" aria-label="Cooling fans"><option value="" ${ELEC_FAN_CHOICES.includes(c.fans) ? '' : 'selected'}>Choose…</option>${ELEC_FAN_CHOICES.map(k => `<option value="${k}" ${c.fans === k ? 'selected' : ''}>${k}</option>`).join('')}</select></td>
             <td><input data-f="modules" type="number" min="1" max="99" step="1" class="el-count" value="${c.modules || ''}" placeholder="n" aria-label="Battery modules on this SSC" title="Battery modules on this SSC (the last one drawn on its front sheet)"></td>
-            <td><span class="el-link el-link-${k}">${k === 'harness' ? 'AYK harness' : k === 'inline' ? 'Inline connector' : '—'}</span></td>
+            <td class="el-tick"><label><input type="checkbox" data-tick="inline" ${k === 'inline' ? 'checked' : ''} aria-label="Inline connector for ${esc(c.name)}"> <span class="el-link el-link-${k}">${k === 'inline' ? 'Inline' : 'AYK harness'}</span></label></td>
             <td><button class="btn btn-ghost btn-xs" data-del-ssc="${esc(c.id)}" title="Remove this SSC">×</button></td></tr>`;
           }).join('')}</tbody></table></div>`
           : '<div class="d-empty"><b>No SSCs yet</b><span>Add every SSC of the system and choose its bank.</span></div>'}
@@ -1834,6 +1835,14 @@ async function renderElecPage(id) {
     body.querySelectorAll('[data-bank] [data-f]').forEach(inp => inp.onchange = () => {
       const b = setup.banks.find(x => x.id === inp.closest('[data-bank]').dataset.bank);
       setPath(b, inp.dataset.f, inp.dataset.f === 'msm.model' ? (inp.value ? +inp.value : null) : inp.value.trim()); changed();
+    });
+    body.querySelectorAll('[data-ssc] [data-tick="inline"]').forEach(inp => inp.onchange = () => {
+      const c = setup.sscs.find(x => x.id === inp.closest('[data-ssc]').dataset.ssc);
+      c.inline = inp.checked; changed();
+    });
+    body.querySelectorAll('[data-bank] [data-tick="valves"]').forEach(inp => inp.onchange = () => {
+      const b = setup.banks.find(x => x.id === inp.closest('[data-bank]').dataset.bank);
+      b.valveInline = inp.checked; changed();
     });
     body.querySelectorAll('[data-ssc] [data-f]').forEach(inp => inp.onchange = () => {
       const c = setup.sscs.find(x => x.id === inp.closest('[data-ssc]').dataset.ssc);

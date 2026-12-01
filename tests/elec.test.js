@@ -78,6 +78,15 @@ eq(two.sscs[0].bank, '', 'ambiguous rack leaves the SSC to the engineer');
 eq(E.elecLinkKind('Rack 1', 'rack 1'), 'harness', 'same rack');
 eq(E.elecLinkKind('Rack 1', 'Rack 2'), 'inline', 'different racks');
 eq(E.elecLinkKind('Rack 1', ''), 'unknown', 'rack not given');
+/* the engineer's ticks (1 Dec 2026) win over the racks */
+eq(E.elecSscLink({ rack: '1' }, '1'), 'harness', 'not ticked: same rack, AYK harness');
+eq(E.elecSscLink({ rack: '1', inline: true }, '1'), 'inline', 'ticked: inline connector, same rack too');
+eq(E.elecSscLink({ rack: '2', inline: false }, '1'), 'harness', 'unticked: AYK harness, other rack too');
+{ const st = { sscs: [{ bank: 'b', rack: '1' }] }, b = { id: 'b', msm: { rack: '1' } };
+  eq(E.elecValveInline(st, b), false, 'valves: MSM with its SSCs, no inline chain');
+  eq(E.elecValveInline(st, Object.assign({}, b, { valveInline: true })), true, 'valves: ticked, inline chain');
+  eq(E.elecValveInline(st, Object.assign({}, b, { msm: { rack: '2' } })), true, 'valves: MSM apart, inline chain');
+  eq(E.elecValveInline(st, Object.assign({}, b, { msm: { rack: '2' }, valveInline: false })), false, 'valves: unticked, no chain'); }
 
 /* never wired on new diagrams */
 ok(E.elecPortBlocked('ssc', 'Ext-HVIL') && E.elecPortBlocked('ssc', 'ext-hvil'), 'SSC Ext-HVIL is not wired');

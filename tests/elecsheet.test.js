@@ -57,6 +57,17 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     const t3 = c2.filter(c => c[0] === 3).map(c => c[1]).join(' ').replace(/\s+/g, ' ');
     ok(/Inline connector position to be determined by customer/.test(t3) && /Control cabinet Signal Inter Connection Panel/.test(t3) && /Valve1/.test(t3) && /LP16-7 Female/.test(t3), 'MSM sheet: MSM not in a rack of its SSCs: valves through inline connectors and the panel, then LP16-7');
   }
+  /* the engineer's ticks: valves via inline in one rack; an SSC's leads through inline connectors */
+  {
+    const s3 = JSON.parse(JSON.stringify(s)); s3.banks[0].valveInline = true; s3.sscs[0].inline = true;
+    const c3 = [], d3 = [];
+    const r3 = { pages: 1, newPage() { this.pages++; return this; }, poly(p, o) { if (o && o.dash && this.pages === 4) d3.push(o.id); return this; }, line(a, b, c, d, o) { return this.poly([a, b, c, d], o); }, rect() { return this; }, circle() { return this; }, text(t) { c3.push([this.pages, t]); return this; } };
+    L.elecDraw(r3, s3, lib, {});
+    const t3 = c3.filter(c => c[0] === 3).map(c => c[1]).join(' ').replace(/\s+/g, ' ');
+    ok(/Inline connector position to be determined by customer/.test(t3) && /Valve1/.test(t3), 'valves ticked: inline connector chain although the MSM shares a rack with its SSCs');
+    const sh = L.elecLinks(s3).filter(l => l.to.name === 'SSC1' || l.from.name === 'SSC1');
+    ok(sh.length && sh.every(l => l.link === 'inline') && L.elecLinks(s).filter(l => l.to.name === 'SSC2').every(l => l.link === 'harness'), 'SSC1 ticked: all its leads inline; SSC2 stays AYK harness');
+  }
   /* the module front as AYK labels it (1 Dec 2026): S above N on the left, + above - on the right */
   {
     const mp = Object.fromEntries(lib.parts.find(p => p.id === 'module').views[0].ports.map(p => [p.name, p]));

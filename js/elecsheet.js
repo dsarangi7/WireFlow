@@ -735,7 +735,7 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
   const valves = of('valve').sort((a, b) => a.x - b.x);
   /* only when the MSM is not in a battery rack of its bank (a rack none of the bank's SSCs is in,
      AYK 1 Dec 2026); otherwise the valve harness runs straight to the LP16-7 connectors */
-  const msmApart = !setup.sscs.some(c => c.bank === b.id && String(c.rack || '').trim() === String(b.msm.rack || '').trim());
+  const msmApart = elecValveInline(setup, b);   /* the engineer's tick, else the racks */
   if (valves.length && !msmApart) for (const e of valves) {
     doc.poly([e.x, e.y - e.r, e.x, 156], { color: e.color, w: 0.35, id: 'lead:' + e.text });
     elecItem(doc, 'lp16:' + e.port, 'box', null, () => {
