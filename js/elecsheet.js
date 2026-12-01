@@ -57,6 +57,8 @@ function elecPlugName(e) {
 const ELEC_PLUG = { w: 5.2, h: 14 };   /* a bit larger than P1562's scale (AYK feedback, 27 Nov 2026) */
 /* every part's name tag is one size, centred on its part */
 const ELEC_TAG_SIZE = 3.4;
+/* a name entered as a bare number reads with its kind on the sheet: "1" -> "ACDP1", "Rack 1" */
+const elecNamed = (kind, name) => { const t = String(name || '').trim(); return /^\d+$/.test(t) ? (kind === 'Rack' ? 'Rack ' : kind) + t : t; };
 let elecInlineView = null;   /* the P1562 inline connector drawing, set by elecDraw */
 /* how much larger the notes, legend and labels are drawn (setup.textScale, chosen in the sheet
    editor): 1 = the sizes of DWG2527; AYK found those hard to read (1 Dec 2026), so 1.25 is the default */
@@ -483,7 +485,7 @@ function elecPanelNote(doc, setup, rack, x, top, w, plugs, size) {
   size = size || 1.9;
   const n = elecNote(setup, 'panel');
   const b = n.trim() ? elecNoteBox(doc, n, x, top, w, { size: size, align: 'center', id: 'note:panel' }) : { x: x, y: top, w: w, h: 0 };
-  const name = (rack ? rack + ' ' : '') + 'Signal Inter Connection Panel';
+  const name = (rack ? elecNamed('Rack', rack) + ' ' : '') + 'Signal Inter Connection Panel';
   const t = elecNoteBox(doc, name, x, b.y, w, { fill: false, frame: '#cbd5e1', size: size, align: 'center', scale: true });
   /* the callout points at each inline connector it is about (AYK feedback, 27 Nov 2026) */
   if (plugs && plugs.length) elecLeaders(doc, n.trim() ? b : t, plugs.map(e => [e.x + (e.x < x ? ELEC_PLUG.w / 2 : -ELEC_PLUG.w / 2), e.endY - ELEC_PLUG.h / 2]));
@@ -709,7 +711,7 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
     /* callouts at the left, as the reference */
     const n1 = elecNoteBox(doc, 'Inline connector position to be determined by customer', xl - pw / 2 - 37, top1 - 5, 28, { size: 1.6, fill: '#ffffff', frame: '#cbd5e1', align: 'center', scale: true });
     if (box1 && box1.x != null) elecLeader(doc, n1, box1.x, box1.y + box1.h / 2, '#334155');
-    const n2 = elecNoteBox(doc, (b.msm.rack ? b.msm.rack + ' ' : '') + 'Signal Inter Connection Panel', xl - pw / 2 - 37, top2 - 2, 28, { size: 1.6, fill: '#ffffff', frame: '#cbd5e1', align: 'center', scale: true });
+    const n2 = elecNoteBox(doc, (b.msm.rack ? elecNamed('Rack', b.msm.rack) + ' ' : '') + 'Signal Inter Connection Panel', xl - pw / 2 - 37, top2 - 2, 28, { size: 1.6, fill: '#ffffff', frame: '#cbd5e1', align: 'center', scale: true });
     if (box2 && box2.x != null) elecLeader(doc, n2, box2.x, box2.y + box2.h / 2, '#334155');
   }
   /* Ex.FanFB is not in use (DWG2527) */
@@ -734,7 +736,7 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
     const a = elecAcdps(b).find(x => x.name === name) || {};
     const ad = elecDrawPart(doc, av, [28, 72, 118, 44], { nameSize: 1.5 });
     /* clear of the comm labels that hang down at the left (24, 32, … mm) */
-    elecPartTag(doc, `${name} Back`, ad.box, false, of('comm').map((e, i) => 24 + i * 8));
+    elecPartTag(doc, `${elecNamed('ACDP', name)} Back`, ad.box, false, of('comm').map((e, i) => 24 + i * 8));
     acdpEnds = elecEndsOn(ctx.links, ctx.sheetOf, 'acdp', name, ad.ports);
     /* MSM PowerP/B to ACDP MSMP/MSMB (as DWG2527: P runs on the lower lane) */
     for (const pb of ['B', 'P']) {
@@ -763,7 +765,7 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
 function elecAcdpSheet(doc, setup, b, name, ctx) {
   const a = elecAcdps(b).find(x => x.name === name) || {};
   const ad = elecDrawPart(doc, ctx.view('acdp', 'back'), [60, 150, 230, 87], { nameSize: 2.2 });
-  elecPartTag(doc, `${name} Back`, ad.box);
+  elecPartTag(doc, `${elecNamed('ACDP', name)} Back`, ad.box);
   const ends = elecEndsOn(ctx.links, ctx.sheetOf, 'acdp', name, ad.ports);
   elecDropLeads(doc, ends.filter(e => /^power-/.test(e.cable)), 140);
   const ac = elecAcIn(doc, ends, 140, setup);
