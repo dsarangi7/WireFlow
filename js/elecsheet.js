@@ -620,8 +620,7 @@ function elecNotesMsm(doc, setup, view) {
 function elecLegend(doc, x, top, w) {
   const L = Object.values(ELEC_CABLES), lh = 4.2 * Math.max(1, elecTextScale * 0.9);
   const rows = L.map(c => [c.label, { color: c.color, w: 0.6 }])
-    .concat([['Solid: AYK harness (rack side of an inline connector)', { color: ELEC_INK, w: 0.4 }],
-      ['Dashed: the customer\'s own cable (customer side of an inline connector)', { color: ELEC_INK, w: 0.4, dash: ELEC_CUST }]]);
+    .concat([['Solid: AYK harness (rack side of an inline connector)', { color: ELEC_INK, w: 0.4 }]]);   /* no "Dashed" row (AYK 1 Dec 2026) */
   const h = rows.length * lh + 3;
   /* wider (to the left, the right edge stays) when larger text needs it */
   const need = 14 + Math.max(...rows.map(r => pdfTextWidth(r[0], elecTS(1.9))));

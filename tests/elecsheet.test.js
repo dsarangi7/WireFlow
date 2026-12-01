@@ -34,8 +34,8 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   /* sheet 1: AYK's notes, editable */
   ok(/only need to connect to the primary ports/.test(all(1)) && /Figure 1/.test(all(1)), 'sheet 1: the MSM notes and figure 1');
   ok(/Inline Connector Wiring Instructions/.test(all(2)), 'sheet 2: the wiring instructions');
-  ok(texts(2).includes('SSC_Cooling_Fan_Power: 0.3/0.5kV 3*0.823mm², OD 5-9mm') && /Dashed: the customer/.test(all(2)) && /Solid: AYK harness/.test(all(2)) && !texts(1).some(t => /^Dashed:/.test(t)), 'the cable legend is on sheet 2 with the inline connectors: solid AYK side, dashed customer side');
-  ok(calls.filter(c => c[0] === 'poly' && c[1] === 2 && c[2] && c[2].dash && c[2].dash[0] === 1.6 && c[2].w !== 0.35 && c[3].length === 4).length === 9 + 1, 'sheet 2: the customer side of each of the nine inline connectors dashed (and the legend sample)');
+  ok(texts(2).includes('SSC_Cooling_Fan_Power: 0.3/0.5kV 3*0.823mm², OD 5-9mm') && !/Dashed: the customer/.test(all(2)) && /Solid: AYK harness/.test(all(2)) && !texts(1).some(t => /^Dashed:/.test(t)), 'the cable legend is on sheet 2 with the inline connectors: solid AYK side, no Dashed row (AYK 1 Dec 2026)');
+  ok(calls.filter(c => c[0] === 'poly' && c[1] === 2 && c[2] && c[2].dash && c[2].dash[0] === 1.6 && c[2].w !== 0.35 && c[3].length === 4).length === 9, 'sheet 2: the customer side of each of the nine inline connectors dashed');
   ok(calls.filter(c => c[0] === 'poly' && c[1] === 2 && c[2] && c[2].dash && c[2].w === 0.35 && c[3].length === 4).length === 10, 'sheet 2, note 3: a coloured dashed sample before each of the ten cables');
   const harness = calls.filter(c => c[0] === 'poly' && c[1] === 3 && c[2] && /^lead:To Client-side/.test(c[2].id || '')), custSide = calls.filter(c => c[0] === 'poly' && c[1] === 3 && c[2] && /^customer:To Client-side/.test(c[2].id || ''));
   ok(harness.length === 2 && harness.every(c => !c[2].dash) && custSide.length === 2 && custSide.every(c => c[2].dash[0] === 1.6), 'MSM sheet: AYK harness to the dry contact / remote E-stop connectors solid, the customer side dashed');
@@ -60,14 +60,14 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   }
   /* the engineer's ticks: valves via inline in one rack; an SSC's leads through inline connectors */
   {
-    const s3 = JSON.parse(JSON.stringify(s)); s3.banks[0].valveInline = true; s3.sscs[0].inline = true;
+    const s3 = JSON.parse(JSON.stringify(s)); s3.banks[0].valveInline = true; s3.sscs[0].rack = 'Rack 9';
     const c3 = [], d3 = [];
     const r3 = { pages: 1, newPage() { this.pages++; return this; }, poly(p, o) { if (o && o.dash && this.pages === 4) d3.push(o.id); return this; }, line(a, b, c, d, o) { return this.poly([a, b, c, d], o); }, rect() { return this; }, circle() { return this; }, text(t) { c3.push([this.pages, t]); return this; } };
     L.elecDraw(r3, s3, lib, {});
     const t3 = c3.filter(c => c[0] === 3).map(c => c[1]).join(' ').replace(/\s+/g, ' ');
     ok(/Inline connector position to be determined by customer/.test(t3) && /Valve1/.test(t3), 'valves ticked: inline connector chain although the MSM shares a rack with its SSCs');
     const sh = L.elecLinks(s3).filter(l => l.to.name === 'SSC1' || l.from.name === 'SSC1');
-    ok(sh.length && sh.every(l => l.link === 'inline') && L.elecLinks(s).filter(l => l.to.name === 'SSC2').every(l => l.link === 'harness'), 'SSC1 ticked: all its leads inline; SSC2 stays AYK harness');
+    ok(sh.length && sh.every(l => l.link === 'inline') && L.elecLinks(s).filter(l => l.to.name === 'SSC2').every(l => l.link === 'harness'), 'SSC1 in another rack: all its leads inline; SSC2 stays AYK harness');
   }
   /* the module front as AYK labels it (1 Dec 2026): S above N on the left, + above - on the right */
   {

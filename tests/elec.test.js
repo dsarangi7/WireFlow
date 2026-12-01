@@ -9,7 +9,7 @@ const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); n++; };
 const fresh = E.elecNewSetup();
 eq(fresh.banks.length, 0, 'no banks');
 ok(fresh.options.remoteEstop === true && fresh.options.dryContact === true, 'remote E-stop and dry contact are always on');
-ok(Object.entries(fresh.options).filter(([k]) => k !== 'remoteEstop' && k !== 'dryContact').every(([, v]) => v === null), 'other options unanswered');
+ok(Object.entries(fresh.options).filter(([k]) => !E.ELEC_OPTIONS.find(o => o.id === k).always).every(([, v]) => v === null), 'other options unanswered');
 ok(!E.elecReady(fresh), 'empty setup is not ready');
 
 /* S10195-like: rack 1 has MSM-1, ACDP2, SSC1-3; rack 2 has SSC4-6 and no MSM */
@@ -80,8 +80,8 @@ eq(E.elecLinkKind('Rack 1', 'Rack 2'), 'inline', 'different racks');
 eq(E.elecLinkKind('Rack 1', ''), 'unknown', 'rack not given');
 /* the engineer's ticks (1 Dec 2026) win over the racks */
 eq(E.elecSscLink({ rack: '1' }, '1'), 'harness', 'not ticked: same rack, AYK harness');
-eq(E.elecSscLink({ rack: '1', inline: true }, '1'), 'inline', 'ticked: inline connector, same rack too');
-eq(E.elecSscLink({ rack: '2', inline: false }, '1'), 'harness', 'unticked: AYK harness, other rack too');
+eq(E.elecSscLink({ rack: '1', inline: true }, '1'), 'harness', 'an old SSC tick is ignored: the racks decide');
+eq(E.elecSscLink({ rack: '2', inline: false }, '1'), 'inline', 'other rack: inline connector');
 { const st = { sscs: [{ bank: 'b', rack: '1' }] }, b = { id: 'b', msm: { rack: '1' } };
   eq(E.elecValveInline(st, b), false, 'valves: MSM with its SSCs, no inline chain');
   eq(E.elecValveInline(st, Object.assign({}, b, { valveInline: true })), true, 'valves: ticked, inline chain');

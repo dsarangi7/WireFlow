@@ -60,10 +60,11 @@ function elecPortBlockedWhy(part, port) {
 
 /* Customer connections at the MSM back (DWG2527 sheet 1); on = used on this system. */
 const ELEC_OPTIONS = [
-  { id: 'cloud', label: 'Cloud (secure remote access)', note: 'Ethernet, supplied by the customer (DOC2225)' },
-  { id: 'ems', label: 'EMS port', note: 'Cat6, customer access to the BMS' },
-  { id: 'pcs', label: 'PCS port', note: 'Cat6, customer access to the BMS' },
-  /* always used on every project (AYK, 20 Nov 2026): never asked, always drawn */
+  /* always used on every project: never asked, always drawn (remote E-stop and dry contact:
+     AYK, 20 Nov 2026; cloud, EMS and PCS: used on ~99% of projects, AYK 1 Dec 2026) */
+  { id: 'cloud', label: 'Cloud (secure remote access)', note: 'Ethernet, supplied by the customer (DOC2225)', always: true },
+  { id: 'ems', label: 'EMS port', note: 'Cat6, customer access to the BMS', always: true },
+  { id: 'pcs', label: 'PCS port', note: 'Cat6, customer access to the BMS', always: true },
   { id: 'remoteEstop', label: 'Customer remote E-stop (RemoteE)', note: 'LP16-4, 1 kΩ series + 10 kΩ parallel at the switch', always: true },
   { id: 'dryContact', label: 'Dry contact (thermal runaway status)', note: '25 V / 200 mA max (TN0080)', always: true },
   { id: 'extFanFb', label: 'Extraction fan failure signal', note: 'Optional; trips the bank instantly' },
@@ -295,13 +296,9 @@ function elecLinkKind(rackA, rackB) {
   return a === b ? 'harness' : 'inline';
 }
 
-/** The engineer's tick (1 Dec 2026): an SSC's cables to its MSM and ACDP go through inline
-    connectors (c.inline true) or are AYK harness all the way (false); not ticked yet, the racks decide. */
-function elecSscLink(c, rack) {
-  if (c && c.inline === true) return 'inline';
-  if (c && c.inline === false) return 'harness';
-  return elecLinkKind(rack, c && c.rack);
-}
+/** Same rack = AYK harness, different racks = inline connector (an SSC tick, 1 Dec 2026, was
+    taken out the same day: the racks decide). */
+function elecSscLink(c, rack) { return elecLinkKind(rack, c && c.rack); }
 /** The bank's master valves go through the inline connector chain (b.valveInline, the engineer's
     tick); not ticked yet: when no SSC of the bank is in the MSM's rack. */
 function elecValveInline(setup, b) {
