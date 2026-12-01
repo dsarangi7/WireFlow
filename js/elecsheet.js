@@ -373,7 +373,6 @@ function elecFrame(doc, sheet, info) {
   doc.text('SIZE    A3', right + 1.5, t.y + 2, { size: 1.8 });
   doc.text(`Sheet ${sheet.n} of ${sheet.of}`, right + 22 + (rw - 31) / 2, t.y + 2, { size: 2, bold: true, align: 'center' });
   doc.text(info.rev || '0', t.x + t.w - 4.5, t.y + 2, { size: 2, align: 'center' });
-  doc.text('Drawn with WireFlow from the confirmed setup. Check before release.', m + 5, m + 2.5, { size: 1.6, color: '#94a3b8' });
 }
 
 /** Which sheet a part instance is drawn on (the first ACDP is on its bank's MSM sheet). */
