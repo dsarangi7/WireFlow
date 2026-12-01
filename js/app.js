@@ -196,6 +196,42 @@ function wfSwatches(id, list, now) {
 const wfOnSwatch = (id, f) => { const g = document.getElementById(id); if (g) g.querySelectorAll('[data-swatch]').forEach(b => b.onclick = () => f(b.dataset.swatch)); };
 /* the cable colours of the drawings, for colour coding what the engineer adds */
 const WF_COLOURS = [['#7c3aed', 'Violet'], ['#f2b600', 'Yellow'], ['#e11d1d', 'Red'], ['#16a34a', 'Green'], ['#0ea5e9', 'Blue'], ['#9a3412', 'Brown'], ['#22d3ee', 'Cyan'], ['#111827', 'Black']];
+/* the side panel of a shape drawn with the Draw / Annotation tools (cadtools.js), for both
+   sheet editors: line style, colour, and its words (dimension, leader) or cells (table) */
+function cadShapePanel(a) {
+  const styles = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']];
+  const lined = ['pline', 'circle', 'arc'].includes(a.kind);
+  const words = a.kind === 'leader' ? `<label class="sh-field cad-wide"><span>Text</span><textarea id="cad-text" rows="3">${esc(a.text || '')}</textarea></label>`
+    : a.kind === 'dim' ? `<label class="sh-field cad-wide"><span>Text (empty: the measured length, ${esc(cadDimText(Object.assign({}, a, { text: '' })))})</span><input id="cad-text" value="${esc(a.text || '')}" placeholder="${esc(cadDimText(Object.assign({}, a, { text: '' })))}"></label>`
+    : a.kind === 'table' ? `<label class="sh-field cad-wide"><span>Cells: one row per line, columns split by |</span><textarea id="cad-cells" rows="${Math.min(12, a.rows + 1)}">${esc((a.cells || []).map(r => r.join(' | ')).join('\n'))}</textarea></label>
+        <label class="sh-field"><span>Column width (mm)</span><input id="cad-cw" type="number" min="3" max="200" step="0.5" value="${Array.isArray(a.cw) ? a.cw[0] : a.cw}"></label>
+        <label class="sh-field"><span>Row height (mm)</span><input id="cad-rh" type="number" min="2" max="60" step="0.5" value="${a.rh}"></label>
+        <label class="cad-wire-show"><input type="checkbox" id="cad-head" ${a.head ? 'checked' : ''}> First row bold</label>` : '';
+  return `<div class="ed-shape cad-shape">
+      ${lined ? `<label>Style<select id="cad-style">${styles.map(([v, l]) => `<option value="${v}" ${(a.style || 'solid') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
+      ${a.kind === 'pline' ? `<label class="cad-wire-show"><input type="checkbox" id="cad-closed" ${a.closed ? 'checked' : ''}> Closed</label>` : ''}
+      ${['dim', 'leader', 'table'].includes(a.kind) ? `<label>Text size (mm)<input id="cad-size" type="number" min="1" max="10" step="0.1" value="${a.size || 2.5}"></label>` : ''}
+      <label>Colour${wfSwatches('cad-colour', WF_COLOURS, a.color || CAD_INK)}</label>
+      ${words}</div>
+    <p class="muted small">Drag it to move it. Draw / Modify / Annotation at the top: Move, Copy, Rotate, Mirror, Scale, Array.</p>`;
+}
+/** Wires the panel above: upd(f) changes the shape (with undo) and redraws; again() redraws the panel. */
+function cadShapeBind(a, upd, again) {
+  const $i = id => document.getElementById(id);
+  if ($i('cad-style')) $i('cad-style').onchange = e => upd(() => { a.style = e.target.value; });
+  if ($i('cad-closed')) $i('cad-closed').onchange = e => upd(() => { a.closed = e.target.checked; });
+  if ($i('cad-size')) $i('cad-size').onchange = e => upd(() => { a.size = Math.max(1, Math.min(10, +e.target.value || 2.5)); });
+  wfOnSwatch('cad-colour', v => { upd(() => { a.color = v; }); again(); });
+  if ($i('cad-text')) $i('cad-text').onchange = e => upd(() => { a.text = e.target.value; });
+  if ($i('cad-cells')) $i('cad-cells').onchange = e => upd(() => {
+    const rows = e.target.value.split('\n').map(l => l.split('|').map(c => c.trim()));
+    a.rows = Math.max(1, rows.length); a.cols = Math.max(a.cols, ...rows.map(r => r.length));
+    a.cells = rows.map(r => Array.from({ length: a.cols }, (_, i) => r[i] || ''));
+  });
+  if ($i('cad-cw')) $i('cad-cw').onchange = e => upd(() => { const v = +e.target.value; if (v >= 3) a.cw = v; });
+  if ($i('cad-rh')) $i('cad-rh').onchange = e => upd(() => { const v = +e.target.value; if (v >= 2) a.rh = v; });
+  if ($i('cad-head')) $i('cad-head').onchange = e => upd(() => { a.head = e.target.checked; });
+}
 /* the order the engineers dragged cards into (field "order"), else by number / name */
 const wfByOrder = natural => (a, b) => ((a.order != null ? a.order : 1e9) - (b.order != null ? b.order : 1e9)) || natural(a, b);
 const WF_TRASH = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7m-8.5 0 .8 12.2c.1.9.8 1.6 1.7 1.6h5.6c.9 0 1.6-.7 1.7-1.6L18.5 7M10 11v6M14 11v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -1107,7 +1143,9 @@ async function renderElecSheetsPage(id) {
   const info = () => Object.assign(elecSheetInfoOf(setup, folder), { logo: logo });
   const sheets = elecSheets(setup);
   const start = Math.max(1, Math.min(sheets.length, +(new URLSearchParams(location.hash.split('?')[1] || '').get('sheet')) || 1));
-  let cur = start, sel = null, zoom = 1;
+  /* sel: the item shown in the side panel ({ kind: 'multi' } for several); selIds: every
+     selected id (Shift+click adds, a group selects as one) */
+  let cur = start, sel = null, selIds = [], zoom = 1;
   setup.edits = setup.edits || {};
   const F = setup.sheetInfo || {};
   const field = (k, label, ph) => `<label class="sh-field"><span>${label}</span><input type="text" data-sf="${k}" value="${esc(F[k] || '')}" placeholder="${ph}" maxlength="60"></label>`;
@@ -1225,12 +1263,25 @@ async function renderElecSheetsPage(id) {
     return n;
   }
   function markSel() {
+    if (!sel) selIds = [];
+    else if (sel.kind !== 'multi') selIds = [sel.id];
     $('sh-g').querySelectorAll('.el-sel').forEach(e => e.classList.remove('el-sel'));
-    if (sel) $('sh-g').querySelectorAll(`[data-id="${cssId(sel.id)}"]`).forEach(e => e.classList.add('el-sel'));
+    for (const id of selIds) $('sh-g').querySelectorAll(`[data-id="${cssId(id)}"]`).forEach(e => e.classList.add('el-sel'));
   }
-  const KIND = { 'added-part': 'Part drawing', 'added-box': 'Your box', 'added-line': 'Your line', tag: 'Tag', note: 'AYK note', box: 'Label', end: 'Inline connector (lead end)', label: 'Lead label', lead: 'Lead', figure: 'Figure 1', legend: 'Cable legend', group: 'Inline connector', 'added-note': 'Your note', 'added-tag': 'Your tag', 'added-text': 'Your text' };
+  /* select these ids (one: its panel; several: the group panel) */
+  const pickIds = ids => {
+    ids = ids.filter((x, i) => ids.indexOf(x) === i);
+    if (!ids.length) sel = null;
+    else if (ids.length === 1) { const el = $('sh-g').querySelector(`g.el-item[data-id="${cssId(ids[0])}"]`) || $('sh-g').querySelector(`[data-id="${cssId(ids[0])}"]`); sel = { id: ids[0], kind: el ? el.dataset.kind || 'lead' : 'item', text: el ? el.dataset.text : '' }; }
+    else sel = { id: ids[0], kind: 'multi' };
+    selIds = ids.slice();
+    markSel(); showSel();
+  };
+  const groupsNow = () => ed(false).groups || [];
+  const newAddId = () => 'add:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const KIND = { 'added-pline': 'Polyline', 'added-circle': 'Circle', 'added-arc': 'Arc', 'added-dim': 'Dimension', 'added-leader': 'Leader', 'added-table': 'Table', 'added-clone': 'Copy', 'added-part': 'Part drawing', 'added-box': 'Your box', 'added-line': 'Your line', tag: 'Tag', note: 'AYK note', box: 'Label', end: 'Inline connector (lead end)', label: 'Lead label', lead: 'Lead', figure: 'Figure 1', legend: 'Cable legend', group: 'Inline connector', 'added-note': 'Your note', 'added-tag': 'Your tag', 'added-text': 'Your text' };
   const added = id => (ed(false).add || []).find(a => a.id === id);
-  const shiftAdded = (a, dx, dy) => { if (a.pts) for (let i = 0; i < a.pts.length; i += 2) { a.pts[i] += dx; a.pts[i + 1] += dy; } else { a.x += dx; a.y += dy; } };
+  const shiftAdded = (a, dx, dy) => { const b = cadXform(a, cadT.move(dx, dy)); for (const k of Object.keys(a)) delete a[k]; Object.assign(a, b); };
   const r2 = v => Math.round(v * 100) / 100;
   /* drawing tools: drag on the sheet to draw a box or a line */
   let tool = null;
@@ -1245,12 +1296,33 @@ async function renderElecSheetsPage(id) {
   /* the selected item's panel: its words, delete, put back */
   function showSel() {
     const box = $('ed-sel');
-    if (!sel) { box.innerHTML = '<p class="muted small">Nothing selected. Click a label, note, tag or lead.</p>'; return; }
+    if (!sel) { box.innerHTML = '<p class="muted small">Nothing selected. Click a label, note, tag or lead. Shift+click adds to the selection.</p>'; return; }
+    if (sel.kind === 'multi') {
+      const gs = groupsNow(), grouped = gs.some(g => g.length === selIds.length && g.every(x => selIds.includes(x)));
+      box.innerHTML = `<p class="small"><b>${selIds.length} items selected</b>${grouped ? ' <span class="muted">(a group)</span>' : ''}</p>
+        <p class="muted small">Drag one to move them all. Modify at the top turns, mirrors or scales your own shapes.</p>
+        <div class="ed-sel-btns"><button class="btn btn-ghost btn-sm" id="ed-mcopy">Copy</button>
+        ${grouped ? '<button class="btn btn-ghost btn-sm" id="ed-ungroup">Ungroup</button>' : '<button class="btn btn-ghost btn-sm" id="ed-group">Group</button>'}
+        <button class="btn btn-ghost btn-sm" id="ed-del">Delete</button></div>`;
+      $('ed-mcopy').onclick = () => tools.copySel();
+      if ($('ed-group')) $('ed-group').onclick = () => tools.group();
+      if ($('ed-ungroup')) $('ed-ungroup').onclick = () => tools.ungroup();
+      $('ed-del').onclick = del;
+      return;
+    }
     const e = ed(false), a = added(sel.id);
+    if (a && cadIsShape(a)) {
+      box.innerHTML = `<p class="small"><b>${esc(KIND[sel.kind] || sel.kind)}</b></p>${cadShapePanel(a)}
+        <div class="ed-sel-btns"><button class="btn btn-ghost btn-sm" id="ed-scopy">Copy</button><button class="btn btn-ghost btn-sm" id="ed-del">Delete</button></div>`;
+      cadShapeBind(a, f => { remember(); f(); save(); render(); }, showSel);
+      $('ed-scopy').onclick = () => tools.copySel([a.id]);
+      $('ed-del').onclick = del;
+      return;
+    }
     const noteId = /^note:/.test(sel.id) ? sel.id.slice(5) : null;
-    const text = a ? a.text : noteId ? elecNote(setup, noteId) : sel.text;
+    const text = a ? (a.kind === 'clone' ? (a.text != null ? a.text : sel.text) : a.text) : noteId ? elecNote(setup, noteId) : sel.text;
     const shape = a && (a.kind === 'box' || a.kind === 'line'), partA = a && a.kind === 'part';
-    const wordy = (a && !shape && !partA) || noteId || ['tag', 'box', 'label'].includes(sel.kind);
+    const wordy = (a && !shape && !partA && (a.kind !== 'clone' || !!String(text || '').trim())) || noteId || ['tag', 'box', 'label'].includes(sel.kind);
     const moved = (e.move && e.move[sel.id]) || (e.path && e.path[sel.id]) || (e.text && Object.prototype.hasOwnProperty.call(e.text, sel.id));
     box.innerHTML = `<p class="small"><b>${esc(KIND[sel.kind] || sel.kind)}</b>${noteId ? ' <span class="muted">(changes this note on every sheet)</span>' : ''}</p>
       ${shape ? `<div class="ed-shape">
@@ -1263,6 +1335,7 @@ async function renderElecSheetsPage(id) {
         <p class="muted small">Drag it into place. The height follows the drawing.</p>` : ''}
       ${wordy ? `<textarea id="ed-text" rows="${Math.min(12, Math.max(2, Math.ceil(String(text || '').length / 48)))}">${esc(text || '')}</textarea>` : ''}
       <div class="ed-sel-btns">
+        ${sel.kind !== 'lead' ? '<button class="btn btn-ghost btn-sm" id="ed-scopy" title="A copy, 5 mm down and right, to drag into place">Copy</button>' : ''}
         <button class="btn btn-ghost btn-sm" id="ed-del">Delete</button>
         ${!a && moved ? '<button class="btn btn-ghost btn-sm" id="ed-back">Put back as drawn</button>' : ''}
         ${noteId && setup.notes && typeof setup.notes[noteId] === 'string' ? '<button class="btn btn-ghost btn-sm" id="ed-ayk">Back to AYK\'s text</button>' : ''}
@@ -1290,6 +1363,7 @@ async function renderElecSheetsPage(id) {
       $('ed-pnames').onchange = e => { remember(); a.names = e.target.checked; save(); render(); };
     }
     $('ed-del').onclick = del;
+    if ($('ed-scopy')) $('ed-scopy').onclick = () => tools.copySel([sel.id]);
     if ($('ed-back')) $('ed-back').onclick = () => {
       remember();
       const x = ed(false);
@@ -1305,23 +1379,41 @@ async function renderElecSheetsPage(id) {
     if (leadEl && (leadEl.classList.contains('sh-hit') || leadEl.dataset.kind === 'lead')) pick = { id: leadEl.dataset.id, kind: 'lead' };
     else if (item) pick = { id: item.dataset.id, kind: item.dataset.kind, text: item.dataset.text };
     if (!pick) return;
-    sel = pick; markSel(); showSel();
-    const x = ed(false), moved = (x.move && x.move[pick.id]) || (x.path && x.path[pick.id]) || (x.text && pick.id in x.text);
-    wfMenu(ev, [['Delete', del, true]].concat(moved && !/^add:/.test(pick.id) ? [['Put back as drawn', () => $('ed-back') && $('ed-back').onclick()]] : []));
+    /* inside a selection of several: the menu is for all of them; else this item (its group) */
+    if (!(selIds.length > 1 && selIds.includes(pick.id))) {
+      if (pick.kind === 'lead') { sel = pick; markSel(); showSel(); }
+      else pickIds(cadGroupOf(groupsNow(), pick.id));
+    }
+    const many = selIds.length > 1, gs = groupsNow();
+    const inGroup = selIds.some(x => gs.some(g => g.includes(x)));
+    const isGroup = gs.some(g => g.length === selIds.length && g.every(x => selIds.includes(x)));
+    const x = ed(false), moved = !many && ((x.move && x.move[pick.id]) || (x.path && x.path[pick.id]) || (x.text && pick.id in x.text));
+    wfMenu(ev, (pick.kind === 'lead' && !many ? [] : [[many ? `Copy (${selIds.length})` : 'Copy', () => tools.copySel()]])
+      .concat([[many ? `Delete (${selIds.length})` : 'Delete', del, true]])
+      .concat(many && !isGroup ? [['Group', () => tools.group()]] : [])
+      .concat(inGroup ? [['Ungroup', () => tools.ungroup()]] : [])
+      .concat(moved && !/^add:/.test(pick.id) ? [['Put back as drawn', () => $('ed-back') && $('ed-back').onclick()]] : []));
   });
+  /* deletes every selected item (an added one is removed, a drawn one hidden: it can come back) */
+  function eraseIds(ids) {
+    const e = ed(true);
+    for (const id of ids) {
+      if (/^add:/.test(id)) e.add = (e.add || []).filter(a => a.id !== id && !(a.kind === 'clone' && a.of === id));
+      else {
+        const h = edPart('hide');
+        h[id] = true;
+        /* a lead goes with the label at its end */
+        const end = $('sh-g').querySelector(`polyline[data-id="${cssId(id)}"][data-end]`);
+        if (end && end.dataset.end) { h[end.dataset.end] = true; h[end.dataset.end.replace(/^end:/, 'label:')] = true; }
+      }
+    }
+    if (e.groups) { e.groups = e.groups.map(g => g.filter(x => !ids.includes(x))).filter(g => g.length > 1); }
+  }
   function del() {
     if (!sel) return;
     remember();
-    const e = ed(true);
-    if (/^add:/.test(sel.id)) e.add = (e.add || []).filter(a => a.id !== sel.id);
-    else {
-      const h = edPart('hide');
-      h[sel.id] = true;
-      /* a lead goes with the label at its end */
-      const end = sel.kind === 'lead' && $('sh-g').querySelector(`[data-id="${cssId(sel.id)}"][data-end]`);
-      if (end && end.dataset.end) { h[end.dataset.end] = true; h[end.dataset.end.replace(/^end:/, 'label:')] = true; }
-    }
-    tidy(); sel = null; save(); render(); showSel();
+    eraseIds(selIds.length ? selIds : [sel.id]);
+    tidy(); sel = null; selIds = []; save(); render(); showSel();
   }
   /* deleted items on this sheet, each can come back */
   function listHidden() {
@@ -1487,8 +1579,18 @@ async function renderElecSheetsPage(id) {
       drag = { type: 'seg', id: id, Q: Q, k: k, horiz: horiz, x0: ev.clientX, y0: ev.clientY, moved: false };
     } else if (item) {
       const id = item.dataset.id;
-      sel = { id: id, kind: item.dataset.kind, text: item.dataset.text }; markSel(); showSel();
-      drag = { type: 'item', id: id, x0: ev.clientX, y0: ev.clientY, moved: false };
+      const ids = cadGroupOf(groupsNow(), id);
+      /* Shift (or Ctrl) + click: add to the selection, or take out again */
+      if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+        const on = ids.every(x => selIds.includes(x));
+        pickIds(on ? selIds.filter(x => !ids.includes(x)) : selIds.concat(ids));
+        return;
+      }
+      if (!(selIds.length > 1 && selIds.includes(id))) {
+        if (ids.length > 1) pickIds(ids);
+        else { sel = { id: id, kind: item.dataset.kind, text: item.dataset.text }; markSel(); showSel(); }
+      }
+      drag = { type: 'item', id: id, ids: selIds.filter(x => x).slice(), x0: ev.clientX, y0: ev.clientY, moved: false };
     } else {
       if (sel) { sel = null; markSel(); showSel(); }
       const st = $('sh-stage');
@@ -1535,7 +1637,7 @@ async function renderElecSheetsPage(id) {
     }
     if (drag.type === 'item') {
       drag.dx = snap(dx); drag.dy = snap(dy);
-      $('sh-g').querySelectorAll(`g.el-item[data-id="${cssId(drag.id)}"]`).forEach(g => g.setAttribute('transform', `translate(${drag.dx} ${drag.dy})`));
+      for (const id of drag.ids) $('sh-g').querySelectorAll(`g.el-item[data-id="${cssId(id)}"]`).forEach(g => g.setAttribute('transform', `translate(${drag.dx} ${drag.dy})`));
     } else if (drag.type === 'end') {
       /* along the line only: its direction stays, its length changes (at least 1 mm) */
       const a = drag.P[drag.at], b = drag.P[drag.at ? drag.at - 1 : 1];
@@ -1584,20 +1686,7 @@ async function renderElecSheetsPage(id) {
     if (!d.moved || d.type === 'pan') return;
     remember();
     if (d.type === 'item') {
-      const a = added(d.id);
-      if (a) shiftAdded(a, d.dx, d.dy);
-      else {
-        const m = edPart('move'), o = m[d.id] || [0, 0];
-        m[d.id] = [o[0] + d.dx, o[1] + d.dy];
-        /* a lead label moved: a lead that was re-routed by hand keeps meeting it */
-        const lead = $('sh-g').querySelector(`polyline[data-end="${cssId(d.id)}"]`);
-        const path = lead && ed(false).path && ed(false).path[lead.dataset.id];
-        if (path) {
-          const n = path.length;
-          if (n >= 4 && Math.abs(path[n - 4] - path[n - 2]) < 1e-6) path[n - 4] += d.dx;
-          path[n - 2] += d.dx; path[n - 1] += d.dy;
-        }
-      }
+      for (const id of d.ids) moveItem(id, d.dx, d.dy);
     } else if (d.type === 'seg' && d.now) {
       edPart('path')[d.id] = clean(d.now).flat().map(v => Math.round(v * 1000) / 1000);
     } else if (d.type === 'end' && d.now) {
@@ -1607,9 +1696,55 @@ async function renderElecSheetsPage(id) {
     }
     save(); render();
   };
+  /* moves one item: an added one changes its place, a drawn one keeps a move edit */
+  function moveItem(id, dx, dy) {
+    const a = added(id);
+    if (a) { shiftAdded(a, dx, dy); return; }
+    const m = edPart('move'), o = m[id] || [0, 0];
+    m[id] = [o[0] + dx, o[1] + dy];
+    /* a lead label moved: a lead that was re-routed by hand keeps meeting it */
+    const lead = $('sh-g').querySelector(`polyline[data-end="${cssId(id)}"]`);
+    const path = lead && ed(false).path && ed(false).path[lead.dataset.id];
+    if (path) {
+      const n = path.length;
+      if (n >= 4 && Math.abs(path[n - 4] - path[n - 2]) < 1e-6) path[n - 4] += dx;
+      path[n - 2] += dx; path[n - 1] += dy;
+    }
+  }
   svgEl.addEventListener('pointerup', end);
   svgEl.addEventListener('pointercancel', end);
-  svgEl.addEventListener('dblclick', () => { const ta = $('ed-text'); if (ta) { ta.focus(); ta.select(); } });
+  svgEl.addEventListener('dblclick', () => { const ta = $('ed-text') || $('cad-text'); if (ta) { ta.focus(); ta.select(); } });
+
+  /* the AutoCAD-style ribbon and command line (Draw, Modify, Annotation) */
+  const tools = cadTools({
+    mountAfter: document.querySelector('.el-ed .cad-head'),
+    svg: svgEl, layer: () => $('sh-g'),
+    toSheet: ev => { const a = sheetAt(ev.clientX, ev.clientY); return [a[0], H - a[1]]; },
+    hitId: ev => { const it = ev.target.closest && ev.target.closest('g.el-item'); return it ? it.dataset.id : null; },
+    getSel: () => (sel && sel.kind !== 'lead' ? selIds.slice() : []),
+    setSel: ids => pickIds(ids),
+    groups: () => { const e = ed(true); return e.groups = e.groups || []; },
+    item: id => added(id) || null,
+    add: o => { o.id = o.id || newAddId(); edPart('add').push(o); return o; },
+    moveOther: (id, dx, dy) => moveItem(id, dx, dy),
+    copyOther: (id, dx, dy) => {
+      /* a copy of a drawn item (a tag, note, connector, part…): drawn again, offset */
+      if (!$('sh-g').querySelector(`g.el-item[data-id="${cssId(id)}"]`)) return null;
+      const m = (ed(false).move || {})[id] || [0, 0];
+      const c = { id: newAddId(), kind: 'clone', of: id, dx: m[0] + dx, dy: m[1] + dy };
+      edPart('add').push(c);
+      return c.id;
+    },
+    eraseIds: ids => eraseIds(ids),
+    makeLine: (p, q) => ({ kind: 'line', pts: [p[0], p[1], q[0], q[1]], style: 'solid', color: CAD_INK }),
+    makeBox: (p, q) => ({ kind: 'box', x: Math.min(p[0], q[0]), y: Math.min(p[1], q[1]), w: Math.abs(q[0] - p[0]), h: Math.abs(q[1] - p[1]), style: 'solid', color: CAD_INK }),
+    makeText: p => ({ kind: 'text', text: 'Text', x: p[0], y: p[1], size: 2.4 }),
+    nodes: id => Array.from($('sh-g').querySelectorAll(`g.el-item[data-id="${cssId(id)}"]`)),
+    remember: remember,
+    commit: () => { tidy(); save(); render(); showSel(); },
+    say: say,
+    afterAdd: o => { pickIds([o.id]); const ta = $('ed-text') || $('cad-text') || $('cad-cells'); if (ta) { ta.focus(); ta.select(); } },
+  });
 
   /* ---- keys ---- */
   const keys = ev => {
@@ -1631,9 +1766,7 @@ async function renderElecSheetsPage(id) {
     if (dir && sel && sel.kind !== 'lead') {
       ev.preventDefault();
       remember();
-      const a = added(sel.id);
-      if (a) shiftAdded(a, dir[0], dir[1]);
-      else { const m = edPart('move'), o = m[sel.id] || [0, 0]; m[sel.id] = [o[0] + dir[0], o[1] + dir[1]]; }
+      for (const id of selIds.length ? selIds : [sel.id]) moveItem(id, dir[0], dir[1]);
       save(); render();
     }
   };
@@ -3829,13 +3962,15 @@ async function renderSheetPage(id, copy) {
     render(); save(); showShSel(); say('Undone.');
   };
   $('sh-undo').onclick = undo;
-  let shSel = null, shTool = null;
+  /* shSel: the selected id ('__multi' when several: shSelIds); Shift+click adds, a group selects as one */
+  let shSel = null, shTool = null, shSelIds = [];
+  const curSh = () => shSel === '__multi' ? shSelIds.slice() : shSel ? [shSel] : [];
   const DEFAULT_WORDS = { notes: SHEET_NOTE_TEXT, ground: 'Grounding Point\n(Note1)', note2: 'Note 2' };
   const addedOf = id => (st.edits.added || []).find(a => a.id === id);
   const itemExists = id => !!addedOf(id) || !!$('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`) || !!(st.edits.hidden || {})[id];
   const nameOf = id => id === 'notes' ? 'Notes' : id === 'ground' ? 'Grounding Point label' : id === 'note2' ? 'Note 2 label'
     : /^legend:/.test(id) ? 'Legend line' : /^see:/.test(id) ? '"Please see sheet" note' : /^rack:/.test(id) ? 'Rack name'
-    : /^part:/.test(id) ? 'SSC / MSM name' : addedOf(id) ? { text: 'Added text', box: 'Added box', line: 'Added line', arrow: 'Arrow', part: 'Part drawing' }[addedOf(id).kind] : 'Module label';
+    : /^part:/.test(id) ? 'SSC / MSM name' : addedOf(id) ? { text: 'Added text', box: 'Added box', line: 'Added line', arrow: 'Arrow', part: 'Part drawing', pline: 'Polyline', circle: 'Circle', arc: 'Arc', dim: 'Dimension', leader: 'Leader', table: 'Table' }[addedOf(id).kind] : 'Module label';
   /* the words now shown: the engineer's, else the sheet's own */
   const wordsOf = id => {
     if (/^see:/.test(id)) { const el = $('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`); return el ? el.textContent : ''; }
@@ -3845,16 +3980,33 @@ async function renderSheetPage(id, copy) {
     const el = $('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`);
     return el ? el.textContent : '';
   };
-  const markShSel = () => $('sh-g').querySelectorAll('[data-edit]').forEach(el => el.classList.toggle('sh-picked', el.dataset.edit === shSel));
+  const markShSel = () => { const ids = curSh(); $('sh-g').querySelectorAll('[data-edit]').forEach(el => el.classList.toggle('sh-picked', ids.includes(el.dataset.edit))); };
   function showShSel() {
     markShSel();
     const box = $('sh-sel');
     const hidden = Object.keys(st.edits.hidden || {}).filter(k => st.edits.hidden[k]);
     $('sh-hidden').innerHTML = hidden.length ? `<h4>Taken off this sheet</h4><ul class="sh-copies">${hidden.map(k => `<li><span>${esc(nameOf(k))}: ${esc(String((st.edits.texts || {})[k] || DEFAULT_WORDS[k] || (wiring.strings.flatMap(x => x.labels).concat(parts).find(l => l.id === k) || {}).text || k.replace(/^(part|rack|legend|see):/, '')).slice(0, 40))}</span><button class="btn btn-ghost btn-xs" data-unhide="${esc(k)}">Show</button></li>`).join('')}</ul>` : '';
     $('sh-hidden').querySelectorAll('[data-unhide]').forEach(b => b.onclick = () => { remember(); delete st.edits.hidden[b.dataset.unhide]; render(); save(); showShSel(); });
-    if (!shSel) { box.innerHTML = '<p class="muted small">Nothing selected.</p>'; return; }
+    if (!shSel) { box.innerHTML = '<p class="muted small">Nothing selected. Shift+click adds to the selection.</p>'; return; }
+    if (shSel === '__multi') {
+      const gs = st.edits.groups || [], grouped = gs.some(g => g.length === shSelIds.length && g.every(x => shSelIds.includes(x)));
+      box.innerHTML = `<p class="small"><b>${shSelIds.length} items selected</b>${grouped ? ' <span class="muted">(a group)</span>' : ''}</p>
+        <p class="muted small">Drag one to move them all. Modify at the top turns, mirrors or scales your own shapes.</p>
+        <div class="ed-add"><button class="btn btn-ghost btn-sm" id="sh-mcopy">Copy</button>
+        ${grouped ? '<button class="btn btn-ghost btn-sm" id="sh-ungroup">Ungroup</button>' : '<button class="btn btn-ghost btn-sm" id="sh-group">Group</button>'}
+        <button class="btn btn-ghost btn-sm" id="sh-sel-del">Delete</button></div>`;
+      $('sh-mcopy').onclick = () => tools.copySel();
+      if ($('sh-group')) $('sh-group').onclick = () => tools.group();
+      if ($('sh-ungroup')) $('sh-ungroup').onclick = () => tools.ungroup();
+      $('sh-sel-del').onclick = delShSel;
+      return;
+    }
     const a = addedOf(shSel);
-    if (a && a.kind === 'part') {
+    if (a && cadIsShape(a)) {
+      box.innerHTML = `<p class="small"><b>${esc(nameOf(shSel))}</b></p>${cadShapePanel(a)}
+        <div class="ed-add"><button class="btn btn-ghost btn-sm" id="sh-sel-del">Delete</button></div>`;
+      cadShapeBind(a, f => { remember(); f(); render(); save(); }, showShSel);
+    } else if (a && a.kind === 'part') {
       box.innerHTML = `<p class="small"><b>${esc(nameOf(shSel))}</b></p>
         <label class="sh-field"><span>Width (mm)</span><input type="number" id="sh-sel-pw" min="2" max="400" step="0.5" value="${a.w}"></label>
         <label class="cad-wire-show"><input type="checkbox" id="sh-sel-pnames" ${a.names !== false ? 'checked' : ''}> Port names</label>
@@ -3899,18 +4051,61 @@ async function renderSheetPage(id, copy) {
       if ($('sh-sel-dashed')) $('sh-sel-dashed').onchange = e => { remember(); a.dashed = e.target.checked; render(); save(); };
       if ($('sh-sel-reset')) $('sh-sel-reset').onclick = () => { remember(); delete st.edits.texts[shSel]; render(); save(); showShSel(); };
     }
+    /* a copy, 5 mm down and right (words become your own text) */
+    $('sh-sel-del').insertAdjacentHTML('beforebegin', '<button class="btn btn-ghost btn-sm" id="sh-scopy" title="A copy, 5 mm down and right, to drag into place">Copy</button> ');
+    $('sh-scopy').onclick = () => tools.copySel([shSel]);
     $('sh-sel-del').onclick = delShSel;
   }
-  function delShSel() {
-    if (!shSel) return;
-    remember();
-    const a = addedOf(shSel);
-    if (a) st.edits.added = st.edits.added.filter(x => x !== a);
-    else { st.edits.hidden = st.edits.hidden || {}; st.edits.hidden[shSel] = true; }
-    say(a ? `${nameOf(shSel)} deleted.` : `${nameOf(shSel)} taken off the sheet. Show it again under "Taken off this sheet".`);
-    shSel = null; render(); save(); showShSel();
+  /* deletes items: an added one is removed, one of the sheet's own is taken off (it can come back) */
+  function eraseSh(ids) {
+    for (const id of ids) {
+      const a = addedOf(id);
+      if (a) st.edits.added = st.edits.added.filter(x => x !== a);
+      else { st.edits.hidden = st.edits.hidden || {}; st.edits.hidden[id] = true; }
+    }
+    if (st.edits.groups) st.edits.groups = st.edits.groups.map(g => g.filter(x => !ids.includes(x))).filter(g => g.length > 1);
   }
-  const pickSh = id => { shSel = id; showShSel(); };
+  function delShSel() {
+    const ids = curSh();
+    if (!ids.length) return;
+    remember();
+    const one = ids.length === 1 ? ids[0] : null, a = one && addedOf(one);
+    eraseSh(ids);
+    say(!one ? `${ids.length} items deleted (Undo brings them back).` : a ? `${nameOf(one)} deleted.` : `${nameOf(one)} taken off the sheet. Show it again under "Taken off this sheet".`);
+    shSel = null; shSelIds = []; render(); save(); showShSel();
+  }
+  const pickShIds = ids => {
+    ids = ids.filter((x, i) => x && ids.indexOf(x) === i);
+    shSelIds = ids; shSel = !ids.length ? null : ids.length === 1 ? ids[0] : '__multi';
+    showShSel();
+  };
+  const pickSh = id => pickShIds(id ? cadGroupOf(st.edits.groups, id) : []);
+  /* moves one item by dx, dy sheet mm: an added one, a label, the Note 2 label or the grounding point */
+  function moveShItem(id, dx, dy) {
+    const a = addedOf(id);
+    if (a) { const b = cadXform(a, cadT.move(dx, dy)); for (const k of Object.keys(a)) delete a[k]; Object.assign(a, b); return; }
+    const el = $('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"][data-drag]`);
+    if (!el) return;
+    const kind = el.dataset.drag;
+    if (kind === 'label') {
+      const lab = wiring.strings.flatMap(s => s.labels).concat(parts).find(l => l.id === el.dataset.id) || (el.dataset.x ? { x: +el.dataset.x, y: +el.dataset.y } : null);
+      if (!lab) return;
+      const o = st.edits.labels[el.dataset.id] || [lab.x, lab.y];
+      st.edits.labels[el.dataset.id] = [o[0] + dx / P.k, o[1] + dy / P.k];
+    } else if (kind === 'plug') { const o = st.edits.plugLabel || [-30, -2]; st.edits.plugLabel = [o[0] + dx, o[1] + dy]; }
+    else if (kind === 'ground') { const o = st.edits.ground || [0, 0]; st.edits.ground = [o[0] + dx, o[1] + dy]; }
+  }
+  /* a copy of one of the sheet's own words (a note, label, name): your own text, same words */
+  function copyShText(id, dx, dy) {
+    const el = $('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`);
+    const t = el && (el.tagName.toLowerCase() === 'text' ? el : el.querySelector('text'));
+    if (!t) return null;
+    const r = t.getBoundingClientRect(), size = +t.getAttribute('font-size') || 2.6;
+    const q = toSheet({ clientX: r.left, clientY: r.bottom });
+    const o = { id: newId(), page: page, kind: 'text', x: Math.round((q[0] + dx) * 100) / 100, y: Math.round((q[1] + size * 0.25 + dy) * 100) / 100, text: wordsOf(id), size: size };
+    st.edits.added = (st.edits.added || []).concat([o]);
+    return o.id;
+  }
   /* add text in the middle of the view; box and line are drawn by dragging on the sheet */
   const newId = () => 'add:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   document.querySelectorAll('[data-sh-add]').forEach(b => b.onclick = () => {
@@ -3995,6 +4190,27 @@ async function renderSheetPage(id, copy) {
     const dEl = ev.target.closest('[data-drag]');
     const cEl = ev.target.closest('.sh-cable, .sh-hit');
     const eEl = ev.target.closest('[data-edit]');
+    const eid = eEl && ev.button === 0 ? eEl.dataset.edit : null;
+    if (eid) {
+      /* Shift (or Ctrl) + click: add to the selection, or take out again (a group as one) */
+      const ids = cadGroupOf(st.edits.groups, eid), now = curSh();
+      if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+        const on = ids.every(x => now.includes(x));
+        pickShIds(on ? now.filter(x => !ids.includes(x)) : now.concat(ids));
+        ev.preventDefault();
+        return;
+      }
+      /* several selected (or a group): drag them all */
+      if (ids.length > 1 && !ids.every(x => now.includes(x))) pickShIds(ids);
+      const sel2 = curSh();
+      if (sel2.length > 1 && sel2.includes(eid)) {
+        const els = sel2.flatMap(x => Array.from($('sh-g').querySelectorAll(`[data-edit="${CSS.escape(x)}"]`)));
+        drag = { kind: 'multi', start: s0, ids: sel2, els: els, t0: els.map(e => e.getAttribute('transform') || '') };
+        try { svgEl.setPointerCapture(ev.pointerId); } catch (err) {}
+        ev.preventDefault();
+        return;
+      }
+    }
     if (dEl && dEl.dataset.drag === 'added') {
       const a = addedOf(dEl.dataset.id);
       if (!a) return;
@@ -4046,6 +4262,12 @@ async function renderSheetPage(id, copy) {
       return;
     }
     if (drag.kind === 'pick') return;
+    if (drag.kind === 'multi') {
+      const s1 = toSheet(ev);
+      drag.dx = s1[0] - drag.start[0]; drag.dy = s1[1] - drag.start[1]; drag.moved = drag.moved || Math.hypot(drag.dx, drag.dy) > 0.3;
+      drag.els.forEach((e, i) => e.setAttribute('transform', `translate(${drag.dx} ${drag.dy}) ${drag.t0[i]}`));
+      return;
+    }
     if (drag.kind === 'onerack') {
       const s1 = toSheet(ev), b = drag.r.b;
       drag.dx = s1[0] - drag.start[0]; drag.dy = s1[1] - drag.start[1]; drag.moved = Math.hypot(drag.dx, drag.dy) > 0.5;
@@ -4114,6 +4336,13 @@ async function renderSheetPage(id, copy) {
     svgEl.classList.remove('sh-panning');
     if (d.kind === 'pan') { if (shSel) { shSel = null; showShSel(); } return; }
     if (d.kind === 'pick') { pickSh(d.id); return; }
+    if (d.kind === 'multi') {
+      if (!d.moved) return;
+      remember();
+      for (const x of d.ids) moveShItem(x, d.dx, d.dy);
+      render(); save(); showShSel();
+      return;
+    }
     if (d.kind === 'onerack') {
       const old = document.getElementById('sh-draw-preview'); if (old) old.remove();
       if (!d.moved) { history.pop(); $('sh-undo').disabled = !history.length; return; }
@@ -4302,9 +4531,16 @@ async function renderSheetPage(id, copy) {
     /* a note, label or added item: delete it (it can be shown again from the list) */
     const eEl = ev.target.closest('[data-edit]');
     if (eEl) {
-      pickSh(eEl.dataset.edit);
-      const id = eEl.dataset.edit, edited = (st.edits.texts || {})[id] != null;
-      wfMenu(ev, [['Delete', delShSel, true]].concat(edited ? [['Original words', () => { remember(); delete st.edits.texts[id]; render(); save(); showShSel(); }]] : []));
+      const id = eEl.dataset.edit;
+      if (!(curSh().length > 1 && curSh().includes(id))) pickSh(id);
+      const ids = curSh(), many = ids.length > 1, gs = st.edits.groups || [];
+      const inGroup = ids.some(x => gs.some(g => g.includes(x)));
+      const isGroup = gs.some(g => g.length === ids.length && g.every(x => ids.includes(x)));
+      const edited = !many && (st.edits.texts || {})[id] != null;
+      wfMenu(ev, [[many ? `Copy (${ids.length})` : 'Copy', () => tools.copySel()], [many ? `Delete (${ids.length})` : 'Delete', delShSel, true]]
+        .concat(many && !isGroup ? [['Group', () => tools.group()]] : [])
+        .concat(inGroup ? [['Ungroup', () => tools.ungroup()]] : [])
+        .concat(edited ? [['Original words', () => { remember(); delete st.edits.texts[id]; render(); save(); showShSel(); }]] : []));
       return;
     }
     /* a cable: back on its planned route, or its other ways and shapes */
@@ -4319,6 +4555,31 @@ async function renderSheetPage(id, copy) {
       }],
       ['Other ways and shapes…', () => openShape(cab, ev.clientX, ev.clientY)],
     ]);
+  });
+
+  /* ---- the AutoCAD-style ribbon and command line (Draw, Modify, Annotation) ---- */
+  const tools = cadTools({
+    mountAfter: document.querySelector('.sh-page .cad-head'),
+    svg: svgEl, layer: () => $('sh-g'),
+    toSheet: toSheet,
+    hitId: ev => { const e = ev.target.closest && ev.target.closest('[data-edit]'); return e ? e.dataset.edit : null; },
+    getSel: () => curSh(),
+    setSel: ids => pickShIds(ids),
+    groups: () => (st.edits.groups = st.edits.groups || []),
+    item: id => addedOf(id) || null,
+    add: o => { o.id = o.id || newId(); o.page = page; st.edits.added = (st.edits.added || []).concat([o]); return o; },
+    moveOther: (id, dx, dy) => moveShItem(id, dx, dy),
+    copyOther: (id, dx, dy) => copyShText(id, dx, dy),
+    eraseIds: ids => eraseSh(ids),
+    makeLine: (p, q) => ({ kind: 'line', x: p[0], y: p[1], x2: q[0], y2: q[1], solid: true, color: '#111827' }),
+    makeBox: (p, q) => ({ kind: 'box', x: p[0], y: p[1], x2: q[0], y2: q[1], solid: true, color: '#111827' }),
+    makeText: p => ({ kind: 'text', x: p[0], y: p[1], text: 'Text', size: 2.6 }),
+    nodes: id => Array.from($('sh-g').querySelectorAll(`[data-edit="${CSS.escape(id)}"]`)),
+    unit: () => (P && P.scale) || 1,          /* a dimension shows the rack's real millimetres */
+    remember: remember,
+    commit: () => { render(); save(); showShSel(); },
+    say: say,
+    afterAdd: o => { pickSh(o.id); const ta = $('sh-sel-text') || $('cad-text') || $('cad-cells'); if (ta) { ta.focus(); ta.select(); } },
   });
 
   /* ---- PDF ---- */

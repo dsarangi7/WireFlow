@@ -83,7 +83,15 @@ function elecSheetKey(sh) { return [sh.kind, sh.bank || '', (sh.items || []).joi
 /** Draws one editable item: draw(text) gets the item's text (edited or not). */
 function elecItem(doc, id, kind, text, draw, same) {
   const t = doc.begin ? doc.begin(id, kind, text, same) : text;
-  try { return draw(t == null ? text : t, doc.lastId || id); } finally { if (doc.end) doc.end(); }
+  const rid = doc.lastId || id;
+  let r;
+  try { r = draw(t == null ? text : t, rid); } finally { if (doc.end) doc.end(); }
+  /* copies the engineer made of this item (Modify > Copy, right-click Copy), each its own item */
+  if (doc.clonesOf) for (const c of doc.clonesOf(rid)) {
+    const ct = doc.beginClone(c, text);
+    try { draw(ct == null ? text : ct, c.id); } finally { doc.end(); }
+  }
+  return r;
 }
 
 /** Wraps a drawing target (pdfDoc, or the editor's SVG target) with one sheet's edits. */
@@ -91,6 +99,9 @@ function elecEditTarget(inner, ed, interactive) {
   ed = ed || {};
   const mv = ed.move || {}, hide = ed.hide || {}, path = ed.path || {}, txt = ed.text || {};
   const seen = {}, stack = [];
+  /* copies of drawn items: { id, kind: 'clone', of: the item's id, dx, dy, text? } */
+  const clones = {};
+  for (const c of ed.add || []) if (c.kind === 'clone' && c.of) (clones[c.of] = clones[c.of] || []).push(c);
   let dx = 0, dy = 0, hidden = 0;
   const flat = p => (Array.isArray(p[0]) ? p.flat() : p.slice());
   const api = {
@@ -109,6 +120,17 @@ function elecEditTarget(inner, ed, interactive) {
       return shown;
     },
     end() { const s = stack.pop(); if (s[3]) inner.group(false); dx = s[0]; dy = s[1]; hidden = s[2]; },
+    clonesOf(id) { return clones[id] || []; },
+    beginClone(c, text) {
+      api.lastId = c.id;
+      const open = interactive && inner.group && !hidden && !hide[c.id];
+      stack.push([dx, dy, hidden, open]);
+      dx += c.dx || 0; dy += c.dy || 0;
+      if (hide[c.id]) hidden++;
+      const shown = c.text != null ? c.text : text;
+      if (open) inner.group(true, { cls: 'el-item', data: { id: c.id, kind: 'added-clone', text: shown == null ? '' : shown } });
+      return shown;
+    },
     poly(p, o) {
       if (hidden) return api;
       o = o || {};
@@ -180,10 +202,15 @@ function elecDrawAdded(doc, a, lib) {
 /** The items the engineer added to a sheet. */
 function elecAdded(doc, ed, lib) {
   for (const a of (ed && ed.add) || []) {
+    if (a.kind === 'clone') continue;            /* drawn with the item it copies */
     elecItem(doc, a.id, 'added-' + a.kind, a.text, t => {
-      if (a.kind === 'part') elecDrawAdded(doc, a, lib);
+      if (typeof cadIsShape === 'function' && cadIsShape(a)) cadDrawShape(doc, a);
+      else if (a.kind === 'part') elecDrawAdded(doc, a, lib);
       else if (a.kind === 'tag') elecTag(doc, t, a.x, a.y, ELEC_TAG_SIZE, true);
-      else if (a.kind === 'text') doc.text(t, a.x, a.y, { size: a.size || 2.4, color: ELEC_INK });
+      else if (a.kind === 'text') String(t || '').split('\n').forEach((l, i) => {
+        const sz = a.size || 2.4, r = (a.rot || 0) * Math.PI / 180;
+        doc.text(l, a.x + Math.sin(r) * i * sz * 1.3, a.y - Math.cos(r) * i * sz * 1.3, { size: sz, color: a.color || ELEC_INK, rot: a.rot || 0 });
+      });
       else if (a.kind === 'box' || a.kind === 'line') {
         const st = { color: a.color || ELEC_CABLES['remote-estop'].color, w: a.w2 || 0.35, dash: a.style === 'solid' ? null : a.style === 'dotted' ? ELEC_DOT : ELEC_DASH };
         if (a.kind === 'box') doc.rect(a.x, a.y, a.w, a.h, st); else doc.poly(a.pts, st);

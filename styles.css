@@ -838,3 +838,21 @@ select.cad-need { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245, 158, 11
 .el-table td.el-tick { text-align: center; white-space: nowrap; }
 .el-table td.el-tick label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 label.el-tick { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+/* AutoCAD-style ribbon and command line on the sheet editors (cadtools.js) */
+.cad-ribbon { display: flex; align-items: center; gap: 6px; padding: 6px 18px; border-bottom: 1px solid rgba(120,145,185,.18); background: #101a2e; flex-wrap: wrap; position: relative; z-index: 20; }
+.cad-rib-group { position: relative; }
+.cad-rib-btn { background: #17233b; color: #e6ecf7; border: 1px solid rgba(120,145,185,.3); border-radius: 6px; padding: 5px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.cad-rib-btn:hover, .cad-rib-group.open .cad-rib-btn { background: #22324f; border-color: #3b82f6; }
+.cad-rib-menu { display: none; position: absolute; top: calc(100% + 4px); left: 0; min-width: 230px; background: #17233b; border: 1px solid rgba(120,145,185,.35); border-radius: 8px; padding: 4px; box-shadow: 0 10px 28px rgba(0,0,0,.45); }
+.cad-rib-group.open .cad-rib-menu { display: block; }
+.cad-rib-menu button { display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: 0; color: #e6ecf7; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 5px; cursor: pointer; text-align: left; }
+.cad-rib-menu button:hover, .cad-rib-menu button:focus-visible { background: #2563eb; outline: none; }
+.cad-rib-menu button span { flex: 1; }
+.cad-rib-menu kbd { font: 11px ui-monospace, Consolas, monospace; color: #9fb0cc; background: rgba(255,255,255,.06); border-radius: 3px; padding: 1px 5px; }
+.cad-cmdline { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 260px; margin-left: 10px; font: 12px ui-monospace, Consolas, monospace; }
+.cad-cmdprompt { color: #9fd3ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+.cad-cmdline input { flex: 1; min-width: 120px; background: #0b1220; color: #e6ecf7; border: 1px solid rgba(120,145,185,.3); border-radius: 5px; padding: 4px 8px; font: inherit; }
+.cad-cmdline input:focus { border-color: #3b82f6; outline: none; }
+svg.cad-cmd-on, svg.cad-cmd-on * { cursor: crosshair !important; }
+#cad-pv { pointer-events: none; }
+#cad-pv .cad-ghost { opacity: .55; }

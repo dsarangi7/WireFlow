@@ -59,6 +59,7 @@ node tests/numlib.test.js
 node tests/sheet.test.js
 node tests/elec.test.js
 node tests/elecsheet.test.js
+node tests/cadtools.test.js
 ```
 
 ## AYK rules

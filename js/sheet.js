@@ -654,16 +654,18 @@ function sheetAdded(doc, list, ia) {
   for (const a of list) {
     const o = ia ? { cls: 'sh-edit sh-drag sh-added', data: { edit: a.id, drag: 'added', id: a.id } } : null;
     if (ia) doc.group(true, o);
-    if (a.kind === 'part') {
+    if (typeof cadIsShape === 'function' && cadIsShape(a)) cadDrawShape(doc, a);   /* Draw / Annotation tools (cadtools.js) */
+    else if (a.kind === 'part') {
       /* a drawing from the part store (js/elecsheet.js), e.g. an inline connector */
       if (typeof elecDrawAdded === 'function') elecDrawAdded(doc, a);
       else doc.rect(a.x, a.y, a.w, a.h, { w: 0.25, color: '#94a3b8' });
     } else if (a.kind === 'text') {
       const size = a.size || 2.6;
-      String(a.text || '').split('\n').forEach((t, i) => doc.text(t, a.x, a.y - i * size * 1.3, { size: size, bold: !!a.bold }));
+      const r = (a.rot || 0) * Math.PI / 180;
+      String(a.text || '').split('\n').forEach((t, i) => doc.text(t, a.x + Math.sin(r) * i * size * 1.3, a.y - Math.cos(r) * i * size * 1.3, { size: size, bold: !!a.bold, rot: a.rot || 0, color: a.color || '#000' }));
     } else if (a.kind === 'box') {
       const x = Math.min(a.x, a.x2), y = Math.min(a.y, a.y2), w = Math.abs(a.x2 - a.x), h = Math.abs(a.y2 - a.y);
-      doc.rect(x, y, w, h, { w: 0.3, dash: [1.6, 1.1], color: a.color || '#111827' });
+      doc.rect(x, y, w, h, { w: 0.3, dash: a.solid ? null : [1.6, 1.1], color: a.color || '#111827' });
       if (ia) doc.rect(x, y, w, h, { w: 1.6, color: 'transparent', cls: 'sh-added-hit' });
     } else if (a.kind === 'arrow') {
       /* an arrow pointing at a part (head at x2,y2), a double arrow, or a callout: text at the tail */
