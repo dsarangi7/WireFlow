@@ -815,9 +815,11 @@ function elecFrontsSheet(doc, setup, sh, b, ctx) {
   if (jbv) {
     jb = elecDrawPart(doc, jbv, [112, 58, 136, 40], { nameSize: 2 });
     elecPartTag(doc, 'Junction Box Front', jb.box, false, jb.list.map(p => p.x));
-    /* the customer's main power cables, both sides */
+    /* the customer's main power cables: one connection, at the right, on the 2-connector box;
+       both sides on the 4-connector box (AYK, 1 Dec 2026) */
     const yA = jb.box[1] + jb.box[3] * 0.62, yB = jb.box[1] + jb.box[3] * 0.38;
-    for (const [sx, dir] of [[jb.box[0], -1], [jb.box[0] + jb.box[2], 1]]) {
+    const sides = [[jb.box[0], -1], [jb.box[0] + jb.box[2], 1]].filter(([, dir]) => setup.jbModel !== 2 || dir > 0);
+    for (const [sx, dir] of sides) {
       for (const y of [yA, yB]) {
         doc.poly([sx, y, sx + dir * 7, y, sx + dir * 8.5, y + 1.6, sx + dir * 10, y - 1.6, sx + dir * 11.5, y, sx + dir * 18, y], { color: ELEC_CABLES.bus.color, w: 0.4, dash: ELEC_CUST });
       }
@@ -870,10 +872,8 @@ function elecModuleChain(doc, mv, d, mx, count) {
   const mods = shown.map(m => {
     const r = elecDrawPart(doc, mv, [mx, m.y, W, H], { portNames: false, lw: 0.1 });
     doc.text(m.label, mx + 34, m.y + 13.5, { size: 2, align: 'center', color: ELEC_INK });
-    /* the module's comm jacks read S (top) and N (below it) (AYK feedback, 27 Nov 2026); the
-       lines stay where DWG2527 draws them, only the printed letters follow AYK's correction */
-    [r.ports.S, r.ports.N].filter(Boolean).sort((a, b) => b.y - a.y)
-      .forEach((p, i) => doc.text(i ? 'N' : 'S', p.x - p.r - 0.6, p.y - 0.6, { size: 1.4, align: 'right', color: ELEC_INK }));
+    /* the module's comm jacks: S (top), N (below it), as AYK's labelled module front (1 Dec 2026) */
+    for (const nm of ['S', 'N']) { const p = r.ports[nm]; if (p) doc.text(nm, p.x - p.r - 0.6, p.y - 0.6, { size: 1.4, align: 'right', color: ELEC_INK }); }
     return r.ports;
   });
   if (n === null || n > 3) {
@@ -884,25 +884,30 @@ function elecModuleChain(doc, mv, d, mx, count) {
   const green = { color: ELEC_CABLES.comm.color, w: 0.35 }, red = { color: ELEC_CABLES.bus.color, w: 0.45 };
   const first = mods[0], last = mods[mods.length - 1];
   const P = d.ports, out = p => p.y - p.r;
-  /* between modules: comm straight down the jacks; power from + round to the next − */
+  /* AYK's string (confirmed 18 Nov 2026): comm SSC N → Module 1 S, Module k N → Module k+1 S,
+     last module N → SSC S; power SSC S− → Module 1 −, Module k + → Module k+1 −, last + → SSC S+ */
+  /* between modules: comm straight down the jacks (N to the next S); power from + round to the next − */
   mods.slice(1).forEach((m, i) => {
     const a = mods[i];
-    doc.poly([a.S.x, a.S.y - a.S.r, m.N.x, m.N.y + m.N.r], green);
+    doc.poly([a.N.x, a.N.y - a.N.r, m.S.x, m.S.y + m.S.r], green);
     const lane = (mods.length - 2 - i) % 2 === 0 ? mx + 58 : mx + 44;
     const side = lane > a['+'].x ? 1 : -1;
     doc.poly([a['+'].x + side * a['+'].r, a['+'].y, lane, a['+'].y, lane, m['-'].y, m['-'].x + side * m['-'].r, m['-'].y], red);
   });
-  /* S, N, S+: down, left round the SSC, over its top, down into the string */
+  /* S, N, S+: down, left round the SSC, over its top, down into the string. SSC N, on the outer
+     lane over the top, drops into Module 1 S from above; SSC S, on the inner lane, turns down
+     before Module 1's jacks and comes into the last module's N from the left, so the two never cross */
   const L = d.box[0];
+  const jackX = Math.min(first.S.x, first.N.x) - first.S.r;
   const over = [
-    { p: P.S, lane: 148.5, col: L - 6, top: 244, down: first.N.x, to: first.N, style: green, end: 'top' },
-    { p: P.N, lane: 146.5, col: L - 9, top: 247, down: mx + 20, to: last.S, style: green, end: 'left' },
+    { p: P.S, lane: 148.5, col: L - 6, top: 244, down: Math.min(mx + 14, jackX - 3), to: last.N, style: green, end: 'left' },
+    { p: P.N, lane: 146.5, col: L - 9, top: 247, down: first.S.x, to: first.S, style: green, end: 'top' },
     { p: P['S+'], lane: 144.5, col: L - 12, top: 250, down: mx + 24, to: last['+'], style: red, end: 'right' },
   ];
   for (const o of over) {
     const pts = [o.p.x, out(o.p), o.p.x, o.lane, o.col, o.lane, o.col, o.top, o.down, o.top];
     if (o.end === 'top') pts.push(o.down, o.to.y + o.to.r);
-    else pts.push(o.down, o.to.y, o.to.x + (o.end === 'left' ? o.to.r : -o.to.r), o.to.y);
+    else pts.push(o.down, o.to.y, o.to.x + (o.end === 'left' ? -o.to.r : -o.to.r), o.to.y);
     doc.poly(pts, o.style);
   }
   /* S−: below the string, up its right side, into Module 1 − */

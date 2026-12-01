@@ -56,6 +56,24 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     const t3 = c2.filter(c => c[0] === 3).map(c => c[1]).join(' ').replace(/\s+/g, ' ');
     ok(/Inline connector position to be determined by customer/.test(t3) && /Control cabinet Signal Inter Connection Panel/.test(t3) && /Valve1/.test(t3) && /LP16-7 Female/.test(t3), 'MSM sheet: MSM not in a rack of its SSCs: valves through inline connectors and the panel, then LP16-7');
   }
+  /* the module front as AYK labels it (1 Dec 2026): S above N on the left, + above - on the right */
+  {
+    const mp = Object.fromEntries(lib.parts.find(p => p.id === 'module').views[0].ports.map(p => [p.name, p]));
+    ok(mp.S.y > mp.N.y && mp['+'].y > mp['-'].y && mp.S.x < mp['+'].x && mp.S.sure && mp.N.sure, 'module front: S above N (left), + above - (right)');
+  }
+  /* customer connections on the junction box front: both sides on the 4-connector box, one (right) on the 2 */
+  {
+    const count = model => {
+      const s2 = JSON.parse(JSON.stringify(s)); s2.jbModel = model;
+      const c2 = [];
+      const r2 = { pages: 1, newPage() { this.pages++; return this; }, poly() { return this; }, line() { return this; }, rect() { return this; }, circle() { return this; }, text(t, x) { c2.push([this.pages, t, x]); return this; } };
+      const sh2 = L.elecDraw(r2, s2, lib, {});
+      const fr = sh2.find(x => x.kind === 'fronts').n;
+      return c2.filter(c => c[0] === fr && c[1] === 'To Customer').map(c => c[2]);
+    };
+    const four = count(4), two = count(2);
+    ok(four.length === 2 && two.length === 1 && two[0] > 180, 'junction box front: To Customer on both sides of the 4-connector box, only at the right of the 2-connector box');
+  }
   /* sheet 3: MSM with ACDP1 */
   ok(texts(3).includes('To SSC1 CommP · Sheet 4') && texts(3).includes('To SSC4 Estop · Sheet 7'), 'MSM sheet: leads name the SSC and its sheet');
   ok(!texts(3).some(t => /To SSC\d CommB/.test(t)), 'MSM sheet: no backup comm leads');

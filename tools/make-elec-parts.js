@@ -257,16 +257,15 @@ function jbPorts(v, n, ring) {
   expect(row, n, `junction box front (${n} Bus connectors)`);
   return row.map((p, i) => port(i % 2 ? 'Bus-' : 'Bus+', p, 'round', ring * 2, true));
 }
-/* module front: the two power sockets (rings r7) on the right, + above − as the drawing marks
-   them; the two RJ45 jacks on the left, found by their corner screws (r3, two per jack). The
-   jacks carry no mark on the drawing: N above, S below, read from DWG2527 sheet 7 (S, N, −, +
-   left to right there) turned onto this view the way its + and − turn. To confirm with AYK. */
+/* module front: the two power sockets (rings r7) on the right, + (A) above − (B); the two RJ45
+   jacks on the left, found by their corner screws (r3, two per jack): S above, N below
+   (AYK's labelled module front, 1 Dec 2026). */
 function modulePorts(v) {
   const power = expect(ringsOf(v, 7, 0.05), 2, 'module power sockets').sort((a, b) => b[1] - a[1]);
   const screws = ringsOf(v, 3, 0.05).filter(p => p[0] > v.w * 0.15 && p[0] < v.w / 2).sort((a, b) => b[1] - a[1]);
   expect(screws, 4, 'module RJ45 jack screws');
   const jack = k => [(screws[2 * k][0] + screws[2 * k + 1][0]) / 2, (screws[2 * k][1] + screws[2 * k + 1][1]) / 2];
-  return [port('N', jack(0), 'rj45', 26, false), port('S', jack(1), 'rj45', 26, false),
+  return [port('S', jack(0), 'rj45', 26, true), port('N', jack(1), 'rj45', 26, true),
     port('+', power[0], 'round', 28, true), port('-', power[1], 'round', 28, true)];
 }
 /* inline connector: the two cable ends, centred on its top and bottom (one cable enters each half) */
