@@ -818,3 +818,16 @@ select.cad-need { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245, 158, 11
 .d-card-wrap .d-card-title { padding-right: 34px; }
 .d-card-wrap .d-card-btns { right: 48px; }
 .d-card-wrap:has(.d-card-btns) .d-card-title { padding-right: 160px; }
+/* colour swatches for boxes, lines and arrows the engineer adds */
+.wf-swatches { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.wf-swatch { width: 22px; height: 22px; border-radius: 6px; border: 2px solid rgba(148,163,184,.35); background: var(--sw); cursor: pointer; padding: 0; }
+.wf-swatch:hover, .wf-swatch:focus-visible { border-color: #e2e8f0; }
+.wf-swatch.on { border-color: #fff; box-shadow: 0 0 0 2px #2563eb; }
+.ed-shape label:has(.wf-swatches) { grid-column: 1 / -1; }
+.ed-shape .wf-swatches { margin-top: 6px; }
+/* right-click menu on the sheets */
+.wf-menu { position: fixed; z-index: 1000; min-width: 170px; padding: 4px; border-radius: 10px; background: #0d1528; border: 1px solid rgba(120,145,185,.35); box-shadow: 0 10px 30px rgba(0,0,0,.45); display: grid; }
+.wf-menu button { text-align: left; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; color: #e2e8f0; font: inherit; font-size: 13px; cursor: pointer; }
+.wf-menu button:hover, .wf-menu button:focus-visible { background: rgba(37,99,235,.25); outline: none; }
+.wf-menu .wf-menu-danger { color: #fca5a5; }
+.wf-menu .wf-menu-danger:hover, .wf-menu .wf-menu-danger:focus-visible { background: rgba(239,68,68,.2); }

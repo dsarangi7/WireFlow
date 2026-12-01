@@ -171,6 +171,31 @@ function foldersSave(list) {
   try { wfStorage.setItem(FOLDERS_KEY, JSON.stringify(list)); return true; } catch (e) { return false; }
 }
 function folderLabel(f) { return f ? f.number + (f.name ? ' · ' + f.name : '') : 'Not in a project'; }
+/** A small right-click menu at the pointer: items [[label, action, danger?]]; closes on any click or Esc. */
+function wfMenu(ev, items) {
+  ev.preventDefault();
+  const old = document.getElementById('wf-menu'); if (old) old.remove();
+  const m = document.createElement('div');
+  m.id = 'wf-menu'; m.className = 'wf-menu'; m.setAttribute('role', 'menu');
+  m.innerHTML = items.map(([l, , danger], i) => `<button type="button" role="menuitem" data-i="${i}" class="${danger ? 'wf-menu-danger' : ''}">${esc(l)}</button>`).join('');
+  document.body.appendChild(m);
+  m.style.left = Math.min(ev.clientX, window.innerWidth - m.offsetWidth - 6) + 'px';
+  m.style.top = Math.min(ev.clientY, window.innerHeight - m.offsetHeight - 6) + 'px';
+  const close = () => { m.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', key, true); };
+  const away = e => { if (!m.contains(e.target)) close(); };
+  const key = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  setTimeout(() => { document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', key, true); });
+  m.querySelectorAll('button').forEach(b => b.onclick = () => { close(); items[+b.dataset.i][1](); });
+  const first = m.querySelector('button'); if (first) first.focus();
+}
+/** Colour swatches (buttons) for a box, line or arrow: list [[colour, name]], the current one marked. */
+function wfSwatches(id, list, now) {
+  return `<div class="wf-swatches" id="${id}" role="group" aria-label="Colour">${list.map(([v, l]) =>
+    `<button type="button" class="wf-swatch ${String(now).toLowerCase() === v.toLowerCase() ? 'on' : ''}" data-swatch="${v}" title="${l}" aria-label="${l}" aria-pressed="${String(now).toLowerCase() === v.toLowerCase()}" style="--sw:${v}"></button>`).join('')}</div>`;
+}
+const wfOnSwatch = (id, f) => { const g = document.getElementById(id); if (g) g.querySelectorAll('[data-swatch]').forEach(b => b.onclick = () => f(b.dataset.swatch)); };
+/* the cable colours of the drawings, for colour coding what the engineer adds */
+const WF_COLOURS = [['#7c3aed', 'Violet'], ['#f2b600', 'Yellow'], ['#e11d1d', 'Red'], ['#16a34a', 'Green'], ['#0ea5e9', 'Blue'], ['#9a3412', 'Brown'], ['#22d3ee', 'Cyan'], ['#111827', 'Black']];
 /* the order the engineers dragged cards into (field "order"), else by number / name */
 const wfByOrder = natural => (a, b) => ((a.order != null ? a.order : 1e9) - (b.order != null ? b.order : 1e9)) || natural(a, b);
 const WF_TRASH = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7m-8.5 0 .8 12.2c.1.9.8 1.6 1.7 1.6h5.6c.9 0 1.6-.7 1.7-1.6L18.5 7M10 11v6M14 11v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -1110,7 +1135,7 @@ async function renderElecSheetsPage(id) {
         <aside class="cad-info sh-side">
           <section>
             <h3>Check and edit</h3>
-            <p class="muted small">This is the sheet exactly as it will print. <b>Drag</b> a label, note or tag to move it · <b>pull a lead</b> sideways to re-route it (pull its first or last part to step it aside) · <b>Box</b> / <b>Line</b> draw dashed boxes and lines (round two inline connectors and point them to one note) · <b>click</b> anything to change its words or delete it (<b>Delete</b> key) · arrow keys nudge (Shift: 5 mm) · <b>Ctrl+Z</b> undoes. Mouse wheel zooms; drag empty paper to move around.</p>
+            <p class="muted small">This is the sheet exactly as it will print. <b>Drag</b> a label, note or tag to move it · <b>pull a lead</b> sideways to re-route it (pull its first or last part to step it aside) · <b>Box</b> / <b>Line</b> draw dashed boxes and lines (round two inline connectors and point them to one note) · <b>click</b> anything to change its words or delete it (<b>Delete</b> key, or <b>right-click</b> it) · arrow keys nudge (Shift: 5 mm) · <b>Ctrl+Z</b> undoes. Mouse wheel zooms; drag empty paper to move around.</p>
           </section>
           <section id="ed-sel-box">
             <h3>Selected</h3>
@@ -1215,7 +1240,7 @@ async function renderElecSheetsPage(id) {
     svgEl.style.cursor = tool ? 'crosshair' : '';
   };
   const STYLES = [['dashed', 'Dashed'], ['dotted', 'Dotted'], ['solid', 'Solid']];
-  const COLOURS = [['#7c3aed', 'Purple'], ['#111827', 'Black'], ['#e11d1d', 'Red'], ['#0ea5e9', 'Blue'], ['#16a34a', 'Green'], ['#f2b600', 'Yellow'], ['#22d3ee', 'Cyan']];
+  const COLOURS = WF_COLOURS;
   /* the selected item's panel: its words, delete, put back */
   function showSel() {
     const box = $('ed-sel');
@@ -1229,7 +1254,7 @@ async function renderElecSheetsPage(id) {
     box.innerHTML = `<p class="small"><b>${esc(KIND[sel.kind] || sel.kind)}</b>${noteId ? ' <span class="muted">(changes this note on every sheet)</span>' : ''}</p>
       ${shape ? `<div class="ed-shape">
         <label>Style<select id="ed-style">${STYLES.map(([v, l]) => `<option value="${v}" ${(a.style || 'dashed') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-        <label>Colour<select id="ed-colour">${COLOURS.map(([v, l]) => `<option value="${v}" ${(a.color || '#7c3aed') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label>Colour${wfSwatches('ed-colour', COLOURS, a.color || '#7c3aed')}</label>
         ${a.kind === 'box' ? `<label>Width<input id="ed-w" type="number" min="2" step="0.5" value="${a.w}"></label><label>Height<input id="ed-h" type="number" min="2" step="0.5" value="${a.h}"></label>` : ''}
       </div><p class="muted small">${a.kind === 'box' ? 'Drag a corner to resize it, the edge to move it.' : 'Drag an end to move that end, the middle to move the line.'}</p>` : ''}
       ${wordy ? `<textarea id="ed-text" rows="${Math.min(12, Math.max(2, Math.ceil(String(text || '').length / 48)))}">${esc(text || '')}</textarea>` : ''}
@@ -1250,7 +1275,7 @@ async function renderElecSheetsPage(id) {
     if (shape) {
       const upd = f => () => { remember(); f(); save(); render(); };
       $('ed-style').onchange = upd(() => { a.style = $('ed-style').value; });
-      $('ed-colour').onchange = upd(() => { a.color = $('ed-colour').value; });
+      wfOnSwatch('ed-colour', v => { upd(() => { a.color = v; })(); showSel(); });
       if ($('ed-w')) {
         $('ed-w').onchange = upd(() => { const v = +$('ed-w').value; if (v >= 2) a.w = r2(v); });
         $('ed-h').onchange = upd(() => { const v = +$('ed-h').value; if (v >= 2) { a.y = r2(a.y + a.h - v); a.h = r2(v); } });
@@ -1265,6 +1290,17 @@ async function renderElecSheetsPage(id) {
     };
     if ($('ed-ayk')) $('ed-ayk').onclick = () => { remember(); delete setup.notes[noteId]; save(); render(); showSel(); };
   }
+  /* right-click a part, note, label, lead or your own item: a menu to delete it (or put it back) */
+  $('sh-svg').addEventListener('contextmenu', ev => {
+    const leadEl = ev.target.closest('polyline[data-id]'), item = ev.target.closest('g.el-item');
+    let pick = null;
+    if (leadEl && (leadEl.classList.contains('sh-hit') || leadEl.dataset.kind === 'lead')) pick = { id: leadEl.dataset.id, kind: 'lead' };
+    else if (item) pick = { id: item.dataset.id, kind: item.dataset.kind, text: item.dataset.text };
+    if (!pick) return;
+    sel = pick; markSel(); showSel();
+    const x = ed(false), moved = (x.move && x.move[pick.id]) || (x.path && x.path[pick.id]) || (x.text && pick.id in x.text);
+    wfMenu(ev, [['Delete', del, true]].concat(moved && !/^add:/.test(pick.id) ? [['Put back as drawn', () => $('ed-back') && $('ed-back').onclick()]] : []));
+  });
   function del() {
     if (!sel) return;
     remember();
@@ -3324,7 +3360,7 @@ async function renderSheetPage(id, copy) {
             <div class="ed-add"><button class="btn btn-ghost btn-sm" data-sh-tool="rack" title="Drag on the sheet to move the whole rack with its wiring and labels (when a larger size pushes part of it off the drawing area)">Move the rack</button>
               <button class="btn btn-ghost btn-sm" id="sh-rack-centre" title="Put the rack back in the middle of the drawing area">Centre the rack</button></div>
             <p class="muted small"><b>Look closely:</b> the <b>mouse wheel</b> zooms in where the pointer is (or + / −, 0 fits the sheet) · drag the paper to move around · click a crossing in the list to zoom to it.</p>
-            <p class="muted small"><b>Edit the wiring:</b> <b>double-click</b> any cable (power or communication) to send it <b>another way</b> (each way shows its length and crossings) or to draw it <b>straight</b>, <b>bent</b> or <b>curved</b> ·<b>pull a cable</b>: across a section to move it, along a section to move the next bend (so it takes a new bend round a port), near a terminal to step it aside (a short stub stays in the terminal) · drag a curved cable sideways to change its curve · <b>Shift + double-click</b> a bent cable to add a bend there · <b>right-click</b> a cable to put it back as planned. Labels, the Note 2 label and the grounding-point label can be dragged too.</p>
+            <p class="muted small"><b>Edit the wiring:</b> <b>double-click</b> any cable (power or communication) to send it <b>another way</b> (each way shows its length and crossings) or to draw it <b>straight</b>, <b>bent</b> or <b>curved</b> ·<b>pull a cable</b>: across a section to move it, along a section to move the next bend (so it takes a new bend round a port), near a terminal to step it aside (a short stub stays in the terminal) · drag a curved cable sideways to change its curve · <b>Shift + double-click</b> a bent cable to add a bend there · <b>right-click</b> a cable to put it back as planned or pick another way, or a note, label or your own item to delete it. Labels, the Note 2 label and the grounding-point label can be dragged too.</p>
             <p class="small" id="sh-cross" role="status"></p>
             <ul class="sh-xlist" id="sh-xlist"></ul>
             <button class="btn btn-ghost btn-sm" id="sh-undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
@@ -3783,15 +3819,17 @@ async function renderSheetPage(id, copy) {
     markShSel();
     const box = $('sh-sel');
     const hidden = Object.keys(st.edits.hidden || {}).filter(k => st.edits.hidden[k]);
-    $('sh-hidden').innerHTML = hidden.length ? `<h4>Taken off this sheet</h4><ul class="sh-copies">${hidden.map(k => `<li><span>${esc(nameOf(k))}: ${esc(String((st.edits.texts || {})[k] || DEFAULT_WORDS[k] || k.replace(/^(part|rack|legend|see):/, '')).slice(0, 40))}</span><button class="btn btn-ghost btn-xs" data-unhide="${esc(k)}">Show</button></li>`).join('')}</ul>` : '';
+    $('sh-hidden').innerHTML = hidden.length ? `<h4>Taken off this sheet</h4><ul class="sh-copies">${hidden.map(k => `<li><span>${esc(nameOf(k))}: ${esc(String((st.edits.texts || {})[k] || DEFAULT_WORDS[k] || (wiring.strings.flatMap(x => x.labels).concat(parts).find(l => l.id === k) || {}).text || k.replace(/^(part|rack|legend|see):/, '')).slice(0, 40))}</span><button class="btn btn-ghost btn-xs" data-unhide="${esc(k)}">Show</button></li>`).join('')}</ul>` : '';
     $('sh-hidden').querySelectorAll('[data-unhide]').forEach(b => b.onclick = () => { remember(); delete st.edits.hidden[b.dataset.unhide]; render(); save(); showShSel(); });
     if (!shSel) { box.innerHTML = '<p class="muted small">Nothing selected.</p>'; return; }
     const a = addedOf(shSel);
     if (a && a.kind !== 'text' && a.kind !== 'arrow') {
       box.innerHTML = `<p class="small"><b>${esc(nameOf(shSel))}</b></p>
+        <label class="sh-field"><span>Colour</span>${wfSwatches('sh-sel-colour', WF_COLOURS, a.color || '#111827')}</label>
         ${a.kind === 'line' ? `<label class="cad-wire-show"><input type="checkbox" id="sh-sel-arrow" ${a.arrow ? 'checked' : ''}> Arrow at the end</label>
         <label class="cad-wire-show"><input type="checkbox" id="sh-sel-solid" ${a.solid ? 'checked' : ''}> Solid line</label>` : ''}
         <button class="btn btn-ghost btn-sm" id="sh-sel-del">Delete</button>`;
+      wfOnSwatch('sh-sel-colour', v => { remember(); a.color = v; render(); save(); showShSel(); });
       if ($('sh-sel-arrow')) $('sh-sel-arrow').onchange = e => { remember(); a.arrow = e.target.checked; render(); save(); };
       if ($('sh-sel-solid')) $('sh-sel-solid').onchange = e => { remember(); a.solid = e.target.checked; render(); save(); };
     } else {
@@ -3799,7 +3837,7 @@ async function renderSheetPage(id, copy) {
       box.innerHTML = `<p class="small"><b>${esc(nameOf(shSel))}</b></p>
         <textarea id="sh-sel-text" rows="${shSel === 'notes' ? 8 : 3}" class="sh-sel-text">${esc(a ? a.text || '' : wordsOf(shSel))}</textarea>
         ${a && a.kind === 'arrow' ? `<label class="sh-field"><span>Kind</span><select id="sh-sel-style">${[['callout', 'Callout: arrow with text on a line'], ['arrow', 'Arrow with text'], ['double', 'Double arrow']].map(([k, t]) => `<option value="${k}" ${(a.style || 'callout') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-          <label class="sh-field"><span>Colour</span><select id="sh-sel-color">${[['#111', 'Black'], ['#e11d1d', 'Red'], ['#2563eb', 'Blue'], ['#16a34a', 'Green'], ['#7c3aed', 'Purple']].map(([k, t]) => `<option value="${k}" ${(a.color || '#111') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+          <label class="sh-field"><span>Colour</span>${wfSwatches('sh-sel-color', WF_COLOURS, a.color || '#111827')}</label>
           <label class="cad-wire-show"><input type="checkbox" id="sh-sel-dashed" ${a.dashed ? 'checked' : ''}> Dashed</label>` : ''}
         ${a ? `<label class="sh-field"><span>Size (mm)</span><input type="number" id="sh-sel-size" min="1" max="8" step="0.1" value="${a.size || 2.6}"></label>
           <label class="cad-wire-show"><input type="checkbox" id="sh-sel-bold" ${a.bold ? 'checked' : ''}> Bold</label>` : ''}
@@ -3818,7 +3856,7 @@ async function renderSheetPage(id, copy) {
       if ($('sh-sel-size')) $('sh-sel-size').onchange = e => { remember(); a.size = Math.max(1, Math.min(8, +e.target.value || 2.6)); render(); save(); };
       if ($('sh-sel-bold')) $('sh-sel-bold').onchange = e => { remember(); a.bold = e.target.checked; render(); save(); };
       if ($('sh-sel-style')) $('sh-sel-style').onchange = e => { remember(); a.style = e.target.value; render(); save(); };
-      if ($('sh-sel-color')) $('sh-sel-color').onchange = e => { remember(); a.color = e.target.value; render(); save(); };
+      wfOnSwatch('sh-sel-color', v => { remember(); a.color = v; render(); save(); showShSel(); });
       if ($('sh-sel-dashed')) $('sh-sel-dashed').onchange = e => { remember(); a.dashed = e.target.checked; render(); save(); };
       if ($('sh-sel-reset')) $('sh-sel-reset').onclick = () => { remember(); delete st.edits.texts[shSel]; render(); save(); showShSel(); };
     }
@@ -3869,6 +3907,7 @@ async function renderSheetPage(id, copy) {
     if ((ev.key === 'Delete' || ev.key === 'Backspace') && shSel) { ev.preventDefault(); delShSel(); }
   };
   document.addEventListener('keydown', editKeys);
+  showShSel();   /* the list of what was taken off this sheet, from the start */
 
   /* ---- dragging on the sheet ---- */
   const svgEl = $('sh-svg');
@@ -4210,13 +4249,26 @@ async function renderSheetPage(id, copy) {
   }
   /* right-click a cable: back to its planned route */
   svgEl.addEventListener('contextmenu', ev => {
+    /* a note, label or added item: delete it (it can be shown again from the list) */
+    const eEl = ev.target.closest('[data-edit]');
+    if (eEl) {
+      pickSh(eEl.dataset.edit);
+      const id = eEl.dataset.edit, edited = (st.edits.texts || {})[id] != null;
+      wfMenu(ev, [['Delete', delShSel, true]].concat(edited ? [['Original words', () => { remember(); delete st.edits.texts[id]; render(); save(); showShSel(); }]] : []));
+      return;
+    }
+    /* a cable: back on its planned route, or its other ways and shapes */
     const cEl = ev.target.closest('.sh-cable, .sh-hit');
     const cab = cEl && wiring.cables.find(c => c.id === cEl.dataset.id);
     if (!cab) return;
-    ev.preventDefault();
-    if (!st.edits.cables[cab.id]) { say(`${cab.id} is already on its planned route.`); return; }
-    delete st.edits.cables[cab.id]; delete st.edits.kinds[cab.id];
-    afterEdit(`${cab.id} is back on its planned route.`, cab.id);
+    wfMenu(ev, [
+      ['Put back as planned', () => {
+        if (!st.edits.cables[cab.id]) { say(`${cab.id} is already on its planned route.`); return; }
+        delete st.edits.cables[cab.id]; delete st.edits.kinds[cab.id];
+        afterEdit(`${cab.id} is back on its planned route.`, cab.id);
+      }],
+      ['Other ways and shapes…', () => openShape(cab, ev.clientX, ev.clientY)],
+    ]);
   });
 
   /* ---- PDF ---- */

@@ -659,7 +659,7 @@ function sheetAdded(doc, list, ia) {
       String(a.text || '').split('\n').forEach((t, i) => doc.text(t, a.x, a.y - i * size * 1.3, { size: size, bold: !!a.bold }));
     } else if (a.kind === 'box') {
       const x = Math.min(a.x, a.x2), y = Math.min(a.y, a.y2), w = Math.abs(a.x2 - a.x), h = Math.abs(a.y2 - a.y);
-      doc.rect(x, y, w, h, { w: 0.3, dash: [1.6, 1.1] });
+      doc.rect(x, y, w, h, { w: 0.3, dash: [1.6, 1.1], color: a.color || '#111827' });
       if (ia) doc.rect(x, y, w, h, { w: 1.6, color: 'transparent', cls: 'sh-added-hit' });
     } else if (a.kind === 'arrow') {
       /* an arrow pointing at a part (head at x2,y2), a double arrow, or a callout: text at the tail */
@@ -681,10 +681,10 @@ function sheetAdded(doc, list, ia) {
       }
       if (ia) doc.line(a.x, a.y, a.x2, a.y2, { w: 2, color: 'transparent', cls: 'sh-added-hit' });
     } else if (a.kind === 'line') {
-      doc.line(a.x, a.y, a.x2, a.y2, { w: 0.3, dash: a.solid ? null : [1.6, 1.1] });
+      doc.line(a.x, a.y, a.x2, a.y2, { w: 0.3, dash: a.solid ? null : [1.6, 1.1], color: a.color || '#111827' });
       if (a.arrow) {
         const ang = Math.atan2(a.y2 - a.y, a.x2 - a.x), L = 1.8;
-        doc.poly([[a.x2, a.y2], [a.x2 - L * Math.cos(ang - 0.35), a.y2 - L * Math.sin(ang - 0.35)], [a.x2 - L * Math.cos(ang + 0.35), a.y2 - L * Math.sin(ang + 0.35)]], { close: true, fill: '#111', stroke: false });
+        doc.poly([[a.x2, a.y2], [a.x2 - L * Math.cos(ang - 0.35), a.y2 - L * Math.sin(ang - 0.35)], [a.x2 - L * Math.cos(ang + 0.35), a.y2 - L * Math.sin(ang + 0.35)]], { close: true, fill: a.color || '#111827', stroke: false });
       }
       if (ia) doc.line(a.x, a.y, a.x2, a.y2, { w: 2, color: 'transparent', cls: 'sh-added-hit' });
     }
