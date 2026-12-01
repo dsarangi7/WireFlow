@@ -287,6 +287,16 @@ function elecWrap(text, width, size, bold) {
   return out;
 }
 
+/* note 3 of the inline connector notes: each cable's dashed sample colour (AYK DWG2527, 1 Dec 2026) */
+const ELEC_NOTE_SAMPLES = [
+  [/^ACDP PowerInP/i, ELEC_CABLES['ac-in-P'].color], [/^ACDP PowerInB/i, ELEC_CABLES['ac-in-B'].color],
+  [/^SSC\/MSM Power Primary/i, ELEC_CABLES['power-P'].color], [/^SSC\/MSM Power Backup/i, ELEC_CABLES['power-B'].color],
+  [/^Rack_Estop/i, ELEC_CABLES.estop.color], [/^Rack_Comm/i, ELEC_CABLES.comm.color],
+  [/^Rack_MSM_Remote_Estop/i, ELEC_CABLES['remote-estop'].color], [/thermal run ?away/i, '#334155'],
+  [/Cooling_Fan/i, '#a78bfa'], [/^Master Valve/i, ELEC_CABLES.valve.color],
+];
+const elecNoteSample = t => { const m = ELEC_NOTE_SAMPLES.find(([re]) => re.test(t)); return m ? m[1] : null; };
+
 /** A note box (cyan by default) with its top-left corner at x, top; returns its box. */
 function elecNoteBox(doc, text, x, top, w, o) {
   o = o || {};
@@ -297,7 +307,17 @@ function elecNoteBox(doc, text, x, top, w, o) {
     const h = lines.length * lh + 2 * pad - (lh - size) + 0.6;
     if (o.fill !== false) doc.rect(x, top - h, w, h, { fill: o.fill || ELEC_CYAN, stroke: false });
     if (o.frame) doc.rect(x, top - h, w, h, { color: o.frame, w: 0.3 });
-    lines.forEach((l, i) => doc.text(l, o.align === 'center' ? x + w / 2 : x + pad, top - pad - size - i * lh + 0.3, { size: size, color: ELEC_INK, bold: o.bold, align: o.align }));
+    lines.forEach((l, i) => {
+      const ty = top - pad - size - i * lh + 0.3;
+      /* a "- cable:" line with a sample (o.sample gives its colour): a short dashed line in that
+         colour in place of the "-", as on AYK's inline connector notes (DWG2527, note 3) */
+      const m = o.sample && /^(\s*)- (.*)$/.exec(l), col = m && o.sample(m[2]);
+      if (col) {
+        const x1 = x + pad + pdfTextWidth(m[1], size, o.bold), sw = size * 3;
+        doc.line(x1, ty + size * 0.33, x1 + sw, ty + size * 0.33, { color: col, w: 0.35, dash: ELEC_DASH });
+        doc.text(m[2], x1 + sw + size * 0.6, ty, { size: size, color: ELEC_INK, bold: o.bold });
+      } else doc.text(l, o.align === 'center' ? x + w / 2 : x + pad, ty, { size: size, color: ELEC_INK, bold: o.bold, align: o.align });
+    });
     return { x: x, y: top - h, w: w, h: h, top: top, id: id };
   };
   /* an AYK note (o.id "note:…") is edited in the project's notes; any other box keeps its own words */
@@ -690,7 +710,7 @@ function elecNotesInline(doc, setup, inline) {
   doc.text('Customer side (customer makes this cable)', x0, y0 - 34 - elecTS(2) + 2, { size: elecTS(2), color: '#475569' });
   /* the wiring instructions (editable), bottom left */
   const t = elecNote(setup, 'inline');
-  if (t.trim()) elecNoteBox(doc, t, 15, 92, 178, { size: 1.75, fill: false, frame: '#22d3ee', id: 'note:inline' });
+  if (t.trim()) elecNoteBox(doc, t, 15, 92, 178, { size: 1.75, fill: false, frame: '#22d3ee', id: 'note:inline', sample: elecNoteSample });
 }
 
 /** Bank: the MSM back (top) and the bank's first ACDP (bottom left), routed as DWG2527. */
