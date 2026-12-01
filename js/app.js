@@ -1150,6 +1150,7 @@ async function renderElecSheetsPage(id) {
               <button class="btn btn-ghost btn-sm" data-tool="box" title="Drag on the sheet to draw a dashed box (round inline connectors, a group of parts)">Box</button>
               <button class="btn btn-ghost btn-sm" data-tool="line" title="Drag on the sheet to draw a dashed line (from a box to a note). Shift keeps it straight across or down">Line</button>
             </div>
+            <div class="ed-addpart"><select id="ed-part" aria-label="Part drawing">${elecPartChoices(lib).map(c => `<option value="${esc(c.part + '|' + c.view)}">${esc(c.label)}</option>`).join('')}</select><button class="btn btn-ghost btn-sm" id="ed-addpart" title="Put this drawing from the part store on the sheet, then drag it into place">Add part</button></div>
             <p class="muted small" id="ed-tool-hint"></p>
           </section>
           <section>
@@ -1227,7 +1228,7 @@ async function renderElecSheetsPage(id) {
     $('sh-g').querySelectorAll('.el-sel').forEach(e => e.classList.remove('el-sel'));
     if (sel) $('sh-g').querySelectorAll(`[data-id="${cssId(sel.id)}"]`).forEach(e => e.classList.add('el-sel'));
   }
-  const KIND = { 'added-box': 'Your box', 'added-line': 'Your line', tag: 'Tag', note: 'AYK note', box: 'Label', end: 'Inline connector (lead end)', label: 'Lead label', lead: 'Lead', figure: 'Figure 1', legend: 'Cable legend', group: 'Inline connector', 'added-note': 'Your note', 'added-tag': 'Your tag', 'added-text': 'Your text' };
+  const KIND = { 'added-part': 'Part drawing', 'added-box': 'Your box', 'added-line': 'Your line', tag: 'Tag', note: 'AYK note', box: 'Label', end: 'Inline connector (lead end)', label: 'Lead label', lead: 'Lead', figure: 'Figure 1', legend: 'Cable legend', group: 'Inline connector', 'added-note': 'Your note', 'added-tag': 'Your tag', 'added-text': 'Your text' };
   const added = id => (ed(false).add || []).find(a => a.id === id);
   const shiftAdded = (a, dx, dy) => { if (a.pts) for (let i = 0; i < a.pts.length; i += 2) { a.pts[i] += dx; a.pts[i + 1] += dy; } else { a.x += dx; a.y += dy; } };
   const r2 = v => Math.round(v * 100) / 100;
@@ -1248,8 +1249,8 @@ async function renderElecSheetsPage(id) {
     const e = ed(false), a = added(sel.id);
     const noteId = /^note:/.test(sel.id) ? sel.id.slice(5) : null;
     const text = a ? a.text : noteId ? elecNote(setup, noteId) : sel.text;
-    const shape = a && (a.kind === 'box' || a.kind === 'line');
-    const wordy = (a && !shape) || noteId || ['tag', 'box', 'label'].includes(sel.kind);
+    const shape = a && (a.kind === 'box' || a.kind === 'line'), partA = a && a.kind === 'part';
+    const wordy = (a && !shape && !partA) || noteId || ['tag', 'box', 'label'].includes(sel.kind);
     const moved = (e.move && e.move[sel.id]) || (e.path && e.path[sel.id]) || (e.text && Object.prototype.hasOwnProperty.call(e.text, sel.id));
     box.innerHTML = `<p class="small"><b>${esc(KIND[sel.kind] || sel.kind)}</b>${noteId ? ' <span class="muted">(changes this note on every sheet)</span>' : ''}</p>
       ${shape ? `<div class="ed-shape">
@@ -1257,6 +1258,9 @@ async function renderElecSheetsPage(id) {
         <label>Colour${wfSwatches('ed-colour', COLOURS, a.color || '#7c3aed')}</label>
         ${a.kind === 'box' ? `<label>Width<input id="ed-w" type="number" min="2" step="0.5" value="${a.w}"></label><label>Height<input id="ed-h" type="number" min="2" step="0.5" value="${a.h}"></label>` : ''}
       </div><p class="muted small">${a.kind === 'box' ? 'Drag a corner to resize it, the edge to move it.' : 'Drag an end to move that end, the middle to move the line.'}</p>` : ''}
+      ${partA ? `<div class="ed-shape"><label>Width (mm)<input id="ed-pw" type="number" min="2" max="400" step="0.5" value="${a.w}"></label>
+        <label class="cad-wire-show"><input type="checkbox" id="ed-pnames" ${a.names !== false ? 'checked' : ''}> Port names</label></div>
+        <p class="muted small">Drag it into place. The height follows the drawing.</p>` : ''}
       ${wordy ? `<textarea id="ed-text" rows="${Math.min(12, Math.max(2, Math.ceil(String(text || '').length / 48)))}">${esc(text || '')}</textarea>` : ''}
       <div class="ed-sel-btns">
         <button class="btn btn-ghost btn-sm" id="ed-del">Delete</button>
@@ -1280,6 +1284,10 @@ async function renderElecSheetsPage(id) {
         $('ed-w').onchange = upd(() => { const v = +$('ed-w').value; if (v >= 2) a.w = r2(v); });
         $('ed-h').onchange = upd(() => { const v = +$('ed-h').value; if (v >= 2) { a.y = r2(a.y + a.h - v); a.h = r2(v); } });
       }
+    }
+    if (partA) {
+      $('ed-pw').onchange = () => { const v = +$('ed-pw').value; if (!(v >= 2)) return; remember(); const k = v / a.w; a.w = r2(v); a.h = r2(a.h * k); save(); render(); };
+      $('ed-pnames').onchange = e => { remember(); a.names = e.target.checked; save(); render(); };
     }
     $('ed-del').onclick = del;
     if ($('ed-back')) $('ed-back').onclick = () => {
@@ -1362,6 +1370,16 @@ async function renderElecSheetsPage(id) {
     remember(); delete setup.edits[key()]; sel = null; save(); render(); showSel();
   };
   document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+  $('ed-addpart').onclick = () => {
+    const [part, view] = $('ed-part').value.split('|');
+    if (!part) return;
+    remember();
+    const m = stageMid(), a = Object.assign({ id: 'add:' + Date.now().toString(36) }, elecNewPart(lib, part, view, 0, 0));
+    a.x = r2(Math.max(12, Math.min(W - 12 - a.w, m[0] - a.w / 2))); a.y = r2(Math.max(12, Math.min(H - 12 - a.h, H - m[1] - a.h / 2)));
+    edPart('add').push(a);
+    save(); sel = { id: a.id, kind: 'added-part' }; render(); showSel();
+    say('Part added in the middle of the view: drag it into place.');
+  };
   document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
     remember();
     const m = stageMid(), x = Math.max(20, Math.min(W - 80, m[0] - 20)), y = Math.max(20, Math.min(H - 20, H - m[1]));
@@ -3266,6 +3284,8 @@ async function renderSheetPage(id, copy) {
   shell('<div class="loading">Opening the wiring sheet…</div>', 'dash');
   let project, record;
   try { project = await localProject(id); record = await localGetUnderlay(id); } catch (e) {}
+  /* the part store, for part drawings the engineer adds to the sheet (inline connectors…) */
+  try { elecPartLibrary = await elecPartsLoad(); } catch (e) { console.warn('Part store not loaded', e); }
   const back = `<a class="btn btn-primary" href="#/cad/${id}">Back to the drawing</a>`;
   if (!project || !record || !record.blob) { shell(`<div class="empty"><h3>Drawing not found</h3>${back}</div>`, 'dash'); return; }
   const cad = (project.config && project.config.cad) || {};
@@ -3377,6 +3397,7 @@ async function renderSheetPage(id, copy) {
               <button class="btn btn-ghost btn-sm" data-sh-tool="line" title="Drag on the sheet to draw a line (Shift keeps it straight across or down)">Line</button>
               <button class="btn btn-ghost btn-sm" data-sh-tool="arrow" title="Drag from where the text goes to the part it points at; then type the text">Arrow</button>
             </div>
+            ${elecPartLibrary ? `<div class="ed-addpart"><select id="sh-part" aria-label="Part drawing">${elecPartChoices(elecPartLibrary).map(c => `<option value="${esc(c.part + '|' + c.view)}">${esc(c.label)}</option>`).join('')}</select><button class="btn btn-ghost btn-sm" id="sh-addpart" title="Put this drawing from the part store on the sheet, then drag it into place">Add part</button></div>` : ''}
             <p class="muted small" id="sh-tool-hint"></p>
             <div id="sh-hidden"></div>
           </section>
@@ -3804,7 +3825,7 @@ async function renderSheetPage(id, copy) {
   const itemExists = id => !!addedOf(id) || !!$('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`) || !!(st.edits.hidden || {})[id];
   const nameOf = id => id === 'notes' ? 'Notes' : id === 'ground' ? 'Grounding Point label' : id === 'note2' ? 'Note 2 label'
     : /^legend:/.test(id) ? 'Legend line' : /^see:/.test(id) ? '"Please see sheet" note' : /^rack:/.test(id) ? 'Rack name'
-    : /^part:/.test(id) ? 'SSC / MSM name' : addedOf(id) ? { text: 'Added text', box: 'Added box', line: 'Added line', arrow: 'Arrow' }[addedOf(id).kind] : 'Module label';
+    : /^part:/.test(id) ? 'SSC / MSM name' : addedOf(id) ? { text: 'Added text', box: 'Added box', line: 'Added line', arrow: 'Arrow', part: 'Part drawing' }[addedOf(id).kind] : 'Module label';
   /* the words now shown: the engineer's, else the sheet's own */
   const wordsOf = id => {
     if (/^see:/.test(id)) { const el = $('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`); return el ? el.textContent : ''; }
@@ -3823,7 +3844,15 @@ async function renderSheetPage(id, copy) {
     $('sh-hidden').querySelectorAll('[data-unhide]').forEach(b => b.onclick = () => { remember(); delete st.edits.hidden[b.dataset.unhide]; render(); save(); showShSel(); });
     if (!shSel) { box.innerHTML = '<p class="muted small">Nothing selected.</p>'; return; }
     const a = addedOf(shSel);
-    if (a && a.kind !== 'text' && a.kind !== 'arrow') {
+    if (a && a.kind === 'part') {
+      box.innerHTML = `<p class="small"><b>${esc(nameOf(shSel))}</b></p>
+        <label class="sh-field"><span>Width (mm)</span><input type="number" id="sh-sel-pw" min="2" max="400" step="0.5" value="${a.w}"></label>
+        <label class="cad-wire-show"><input type="checkbox" id="sh-sel-pnames" ${a.names !== false ? 'checked' : ''}> Port names</label>
+        <p class="muted small">Drag it into place. The height follows the drawing.</p>
+        <button class="btn btn-ghost btn-sm" id="sh-sel-del">Delete</button>`;
+      $('sh-sel-pw').onchange = e => { const v = +e.target.value; if (!(v >= 2)) return; remember(); const k = v / a.w; a.w = Math.round(v * 100) / 100; a.h = Math.round(a.h * k * 100) / 100; render(); save(); };
+      $('sh-sel-pnames').onchange = e => { remember(); a.names = e.target.checked; render(); save(); };
+    } else if (a && a.kind !== 'text' && a.kind !== 'arrow') {
       box.innerHTML = `<p class="small"><b>${esc(nameOf(shSel))}</b></p>
         <label class="sh-field"><span>Colour</span>${wfSwatches('sh-sel-colour', WF_COLOURS, a.color || '#111827')}</label>
         ${a.kind === 'line' ? `<label class="cad-wire-show"><input type="checkbox" id="sh-sel-arrow" ${a.arrow ? 'checked' : ''}> Arrow at the end</label>
@@ -3883,6 +3912,17 @@ async function renderSheetPage(id, copy) {
     const ta = $('sh-sel-text'); if (ta) { ta.focus(); ta.select(); }
     say('Text added in the middle of the view: type its words, then drag it into place.');
   });
+  if ($('sh-addpart')) $('sh-addpart').onclick = () => {
+    const [part, view] = $('sh-part').value.split('|');
+    if (!part) return;
+    const m = stageMid();
+    remember();
+    const a = Object.assign({ id: newId(), page: page }, elecNewPart(elecPartLibrary, part, view, 0, 0));
+    a.x = Math.round((m[0] - a.w / 2) * 100) / 100; a.y = Math.round((A3_H - m[1] - a.h / 2) * 100) / 100;
+    st.edits.added = (st.edits.added || []).concat([a]);
+    render(); save(); pickSh(a.id);
+    say('Part added in the middle of the view: drag it into place.');
+  };
   const setShTool = t => {
     shTool = shTool === t ? null : t;
     document.querySelectorAll('[data-sh-tool]').forEach(b => b.classList.toggle('btn-primary', b.dataset.shTool === shTool));

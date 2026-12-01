@@ -831,3 +831,6 @@ select.cad-need { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245, 158, 11
 .wf-menu button:hover, .wf-menu button:focus-visible { background: rgba(37,99,235,.25); outline: none; }
 .wf-menu .wf-menu-danger { color: #fca5a5; }
 .wf-menu .wf-menu-danger:hover, .wf-menu .wf-menu-danger:focus-visible { background: rgba(239,68,68,.2); }
+/* "Add part": a drawing from the part store, picked from a list */
+.ed-addpart { display: flex; gap: 8px; margin-top: 8px; }
+.ed-addpart select { flex: 1; min-width: 0; }

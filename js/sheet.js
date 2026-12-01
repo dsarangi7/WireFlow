@@ -654,7 +654,11 @@ function sheetAdded(doc, list, ia) {
   for (const a of list) {
     const o = ia ? { cls: 'sh-edit sh-drag sh-added', data: { edit: a.id, drag: 'added', id: a.id } } : null;
     if (ia) doc.group(true, o);
-    if (a.kind === 'text') {
+    if (a.kind === 'part') {
+      /* a drawing from the part store (js/elecsheet.js), e.g. an inline connector */
+      if (typeof elecDrawAdded === 'function') elecDrawAdded(doc, a);
+      else doc.rect(a.x, a.y, a.w, a.h, { w: 0.25, color: '#94a3b8' });
+    } else if (a.kind === 'text') {
       const size = a.size || 2.6;
       String(a.text || '').split('\n').forEach((t, i) => doc.text(t, a.x, a.y - i * size * 1.3, { size: size, bold: !!a.bold }));
     } else if (a.kind === 'box') {

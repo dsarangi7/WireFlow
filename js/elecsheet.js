@@ -140,11 +140,49 @@ function elecEditTarget(inner, ed, interactive) {
   return api;
 }
 
+/* ---------- part drawings the engineer adds from the store (AYK 1 Dec 2026) ----------
+ * An added part is { kind: 'part', part, view, x, y, w, h, names } (bottom-left x, y and the
+ * box it is drawn into, mm); both sheet editors (electrical and wiring) use it. */
+let elecPartLibrary = null;   /* assets/elec/parts.json, set when a sheet editor loads it */
+const elecLibView = (lib, part, view) => { const p = lib && (lib.parts || []).find(x => x.id === part); return p ? p.views.find(v => v.id === view) || null : null; };
+/** Every part drawing in the store, one entry per view: [{ part, view, label }]. */
+function elecPartChoices(lib) {
+  const out = [];
+  for (const p of (lib && lib.parts) || []) for (const v of p.views || []) {
+    /* as on the Part drawings page: "MSM back (9 SSCs)", "Junction box front (2 connectors)" */
+    const word = { front: 'front', back: 'back', side: '' }[v.id], name = String(p.label || p.id);
+    const view = word === undefined ? v.id : word && !new RegExp('\\b' + word + '\\b', 'i').test(name) ? word : '';
+    const k = name.indexOf(', ');
+    out.push({ part: p.id, view: v.id, label: k > 0 ? `${name.slice(0, k)}${view ? ' ' + view : ''} (${name.slice(k + 2)})` : name + (view ? ' ' + view : '') });
+  }
+  return out;
+}
+/** A new added part at x, y: the inline connector at the size of every other one on the
+    sheets, any other part 80 mm wide; the height keeps the drawing's proportions. */
+function elecNewPart(lib, part, view, x, y) {
+  const v = elecLibView(lib, part, view);
+  const w = part === 'inline' ? ELEC_PLUG.w : 80;
+  const h = part === 'inline' ? ELEC_PLUG.h : v ? Math.round(w * v.h / v.w * 100) / 100 : 40;
+  return { kind: 'part', part: part, view: view, x: x, y: y, w: w, h: h, names: part !== 'inline' };
+}
+/** Draws an added part (or, with no drawing in the store, a box with its name). */
+function elecDrawAdded(doc, a, lib) {
+  const v = elecLibView(lib || elecPartLibrary, a.part, a.view);
+  if (v) elecDrawPart(doc, v, [a.x, a.y, a.w, a.h], { portNames: a.names !== false, nameSize: Math.max(1, Math.min(2.2, a.w / 60)), lw: a.part === 'inline' ? 0.08 : 0.13 });
+  else {
+    doc.rect(a.x, a.y, a.w, a.h, { color: '#94a3b8', w: 0.25 });
+    doc.text(a.part + ' ' + a.view, a.x + a.w / 2, a.y + a.h / 2, { size: 2, align: 'center', color: '#94a3b8' });
+  }
+  /* on screen: the whole box can be grabbed, not only its thin lines */
+  if (typeof doc.svg === 'function') doc.rect(a.x, a.y, a.w, a.h, { fill: 'rgba(0,0,0,0)', stroke: false });
+}
+
 /** The items the engineer added to a sheet. */
-function elecAdded(doc, ed) {
+function elecAdded(doc, ed, lib) {
   for (const a of (ed && ed.add) || []) {
     elecItem(doc, a.id, 'added-' + a.kind, a.text, t => {
-      if (a.kind === 'tag') elecTag(doc, t, a.x, a.y, ELEC_TAG_SIZE, true);
+      if (a.kind === 'part') elecDrawAdded(doc, a, lib);
+      else if (a.kind === 'tag') elecTag(doc, t, a.x, a.y, ELEC_TAG_SIZE, true);
       else if (a.kind === 'text') doc.text(t, a.x, a.y, { size: a.size || 2.4, color: ELEC_INK });
       else if (a.kind === 'box' || a.kind === 'line') {
         const st = { color: a.color || ELEC_CABLES['remote-estop'].color, w: a.w2 || 0.35, dash: a.style === 'solid' ? null : a.style === 'dotted' ? ELEC_DOT : ELEC_DASH };
@@ -973,6 +1011,7 @@ function elecDraw(doc0, setup, lib, info, opts) {
   };
   const bankOf = id => setup.banks.find(b => b.id === id);
   elecInlineView = ctx.view('inline', 'side') || null;
+  elecPartLibrary = lib;
   elecTextScale = ELEC_TEXT_SCALES.some(x => x[0] === +setup.textScale) ? +setup.textScale : 1.25;
   let first = true;
   sheets.forEach(sh => {
@@ -990,7 +1029,7 @@ function elecDraw(doc0, setup, lib, info, opts) {
     else if (sh.kind === 'acdp') elecAcdpSheet(doc, setup, b, sh.items[0], ctx);
     else if (sh.kind === 'ssc-back') elecSscSheet(doc, setup, sh, ctx);
     else if (sh.kind === 'fronts') elecFrontsSheet(doc, setup, sh, b, ctx);
-    elecAdded(doc, ed);
+    elecAdded(doc, ed, lib);
   });
   return sheets;
 }

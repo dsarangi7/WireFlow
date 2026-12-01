@@ -6,7 +6,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const src = f => fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
 const L = new Function(src('pdf.js') + src('elec.js').replace(/if \(typeof module[^\n]*\n?/, '') + src('elecsheet.js').replace(/if \(typeof module[^\n]*\n?/, '') +
-  '\nreturn { pdfDoc, elecNewSetup, elecSheets, elecLinks, elecDraw, elecPdf, elecPathPolys, ELEC_OPTIONS, elecSheetKey };')();
+  '\nreturn { pdfDoc, elecNewSetup, elecSheets, elecLinks, elecDraw, elecPdf, elecPathPolys, ELEC_OPTIONS, elecSheetKey, elecPartChoices, elecNewPart, elecAdded };')();
 const lib = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'elec', 'parts.json'), 'utf8'));
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
@@ -213,6 +213,15 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   const xref = raw.lastIndexOf('xref');
   const offsets = raw.slice(xref).split('\n').slice(3).filter(l => / 00000 n /.test(l)).map(l => +l.slice(0, 10));
   ok(offsets.every((o, i) => raw.startsWith((i + 1) + ' 0 obj', o)), 'xref offsets point at their objects');
+  /* a part drawing added from the store (an inline connector, an MSM) */
+  const choices = L.elecPartChoices(lib);
+  ok(choices.some(c => c.part === 'inline') && choices.some(c => c.part === 'msm' && c.view === 'back') && choices.length >= 10, 'every part drawing of the store can be added');
+  const pin = L.elecNewPart(lib, 'inline', 'side', 50, 60), pm = L.elecNewPart(lib, 'msm', 'back', 100, 60);
+  ok(pin.w === 5.2 && pin.h === 14 && pm.w === 80 && pm.h > 10 && pm.h < 80, 'an added inline connector is the size of the others; other parts 80 mm wide, in proportion');
+  const ac = [];
+  const rec2 = { poly(p) { ac.push(['poly', p]); return this; }, line() { return this; }, rect() { return this; }, circle() { ac.push(['circle']); return this; }, text(t) { ac.push(['text', t]); return this; } };
+  L.elecAdded(rec2, { add: [Object.assign({ id: 'add:p' }, pm)] }, lib);
+  ok(ac.filter(c => c[0] === 'poly').length > 20 && ac.some(c => c[0] === 'text' && c[1] === 'Estop1') && ac.every(c => c[0] !== 'poly' || c[1].every((v, i) => i % 2 ? v >= 59 && v <= 61 + pm.h : v >= 99 && v <= 181)), 'an added MSM is drawn with its port names inside its box');
   fs.mkdirSync(path.join(ROOT, 'prototype-output'), { recursive: true });
   fs.writeFileSync(path.join(ROOT, 'prototype-output', 'electrical-test.pdf'), pdf);
   console.log('Electrical sheet tests passed: ' + n + ' (' + (pdf.length / 1e6).toFixed(2) + ' MB)');
