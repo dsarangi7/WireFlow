@@ -141,7 +141,7 @@ function shell(content, active) {
     <header class="topbar">
       <div class="topbar-in">
         <a class="tb-brand" href="#/" aria-label="WireFlow home page">
-          <span class="brand-logo"><img src="assets/ayk-energy-logo.png" width="28" height="28" alt=""></span>
+          <span class="brand-logo"><span class="bl-spin"><img class="f" src="assets/ayk-energy-logo.png" alt=""><img class="d" src="assets/ayk-energy-logo.png" alt=""><img class="d" src="assets/ayk-energy-logo.png" alt=""><img class="d" src="assets/ayk-energy-logo.png" alt=""><img class="d" src="assets/ayk-energy-logo.png" alt=""><img class="f" src="assets/ayk-energy-logo.png" alt=""></span><span class="bl-sheen"></span></span>
           <span>WireFlow</span>
         </a>
         <nav class="tb-nav" aria-label="App">
