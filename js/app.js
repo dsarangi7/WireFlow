@@ -2111,6 +2111,8 @@ function cadTerminalColor(role) {
 /** Parts taught before the conventions were known have terminals named
     T1, T2 …; when the count matches, name them by the convention, left to right. */
 function cadNormaliseTerminals(sig) {
+  /* drop broken arc features saved while arcs read as NaN (cadFeatOk) */
+  if (sig && Array.isArray(sig.features)) sig.features = cadSigFeatures(sig);
   const roles = CAD_TERMINAL_ROLES[sig && sig.kind];
   const t = sig && sig.terminals;
   if (!roles || !Array.isArray(t) || t.length !== roles.length || !t.every(x => /^T\d+$/.test(x.role))) return sig;
@@ -3223,9 +3225,15 @@ async function renderCadPage(id) {
       sig = cadRefineSignature(index, sig);
       sig.id = teach.kind + '-' + Date.now().toString(36);
     } catch (e) { say(e.message, 'warn'); return; }
-    const all = cadFindMatches(index, sig);
+    const all = cadFindMatches(index, sig, cadMatchOpts(sig));
+    /* the boxed copy always counts, even if the pattern scores it low */
+    if (!all.some(h => Math.abs(h.x0 - sig.x0) < 0.5 && Math.abs(h.y0 - sig.y0) < 0.5)) {
+      all.unshift({ x0: sig.x0, y0: sig.y0, x1: sig.x0 + sig.w, y1: sig.y0 + sig.h, score: 1, mirrored: false, terminals: [] });
+    }
     const detail = sig.features.length;
-    const hits = all.filter(h => !components.some(c => c.kind !== teach.kind && (c.detail || 0) > detail && cadOverlap(h, c) >= 0.5));
+    const isModule = teach.kind === 'module';
+    /* a module is never hidden behind another part: no part holds a module (cadCoveredBy warns instead) */
+    const hits = isModule ? all : all.filter(h => !components.some(c => c.kind !== teach.kind && (c.detail || 0) > detail && cadOverlap(h, c) >= 0.5));
     const dropped = all.length - hits.length;
     teach.box = box; teach.sig = sig; teach.hits = hits;
     /* copies that overlap parts of another kind mean the box caught a neighbour */
@@ -3239,7 +3247,11 @@ async function renderCadPage(id) {
       if (c.kind === teach.kind || overlap(h, c) < 0.3 || (c.detail || 0) > detail) continue;
       clash.set(c.kind, (clash.get(c.kind) || new Set()).add(h));
     }
-    const warn = clash.size ? ` · ⚠ ${Math.max(...[...clash.values()].map(v => v.size))} of them overlap ${[...clash.keys()].map(k => cadKind(k).label + 's').join(' and ')}: the box probably caught a neighbouring part. Press Esc and draw a tighter box` : '';
+    const covered = isModule ? cadCoveredBy(hits, components) : new Map();
+    const similar = hits.filter(h => h.similar).length;
+    const warn = covered.size
+      ? ` · ⚠ ${[...covered.entries()].map(([k, n]) => `${n} lie inside the ${cadKind(k).label} box`).join(' and ')}: that part was boxed too large. After this, Remove it under Parts and box it again tightly`
+      : clash.size ? ` · ⚠ ${Math.max(...[...clash.values()].map(v => v.size))} of them overlap ${[...clash.keys()].map(k => cadKind(k).label + 's').join(' and ')}: the box probably caught a neighbouring part. Press Esc and draw a tighter box` : '';
     if (cadKind(teach.kind).wired === false) {
       /* back-wired part: nothing to click, just check the count and save */
       teach.step = 'terminals'; teach.roles = null; teach.picked = []; teach.noTerminals = true;
@@ -3249,13 +3261,14 @@ async function renderCadPage(id) {
     } else if (CAD_TERMINAL_ROLES[teach.kind]) {
       teach.step = 'terminals'; teach.roles = CAD_TERMINAL_ROLES[teach.kind].slice(); teach.picked = [];
       viewer.setMode('pick');
-      prompt(`Found ${hits.length} copies. Click its ${teach.roles.length} terminals left to right (${teach.roles.join(', ')}). First: ${teach.roles[0]} (inside the white box) · Wrong count? Esc and box again${warn}`);
+      prompt(`Found ${hits.length} copies${similar ? ` (${similar} of them similar, not identical: check them)` : ''}. Click its ${teach.roles.length} terminals left to right (${teach.roles.join(', ')}). First: ${teach.roles[0]} (inside the white box) · Wrong count? Esc and box again${warn}`);
     } else {
       teach.step = 'terminals'; teach.roles = null; teach.picked = [];
       viewer.setMode('pick');
       prompt(`Found ${hits.length} copies. Click its terminals if needed (T1, T2 …), then press Enter to finish · If a copy is missing, the box probably cut the part or caught a neighbour: press Esc and box again${warn}`);
     }
-    if (warn) say('The new part overlaps parts already taught. Press Esc and draw a tighter box around one copy only.', 'warn');
+    if (covered.size) say(`Modules lie inside the ${[...covered.keys()].map(k => cadKind(k).label).join(' and ')} box: that part was boxed around more than itself. Finish the module, then Remove that part under Parts and box it again tightly.`, 'warn');
+    else if (warn) say('The new part overlaps parts already taught. Press Esc and draw a tighter box around one copy only.', 'warn');
     viewer.redraw();
   }
 
@@ -3301,6 +3314,8 @@ async function renderCadPage(id) {
     lib.push(cadLibraryEntry(t.sig));
     const saved = cadLibrarySave(lib);
     const n = components.filter(c => c.kind === t.sig.kind).length;
+    const covered = t.sig.kind === 'module' ? cadCoveredBy(components.filter(c => c.kind === 'module'), components) : new Map();
+    if (covered.size) { say(`Battery module: ${n} found · ⚠ ${[...covered.entries()].map(([k, m]) => `${m} lie inside the ${cadKind(k).label} box`).join(' and ')}: Remove that part under Parts and box it again tightly.`, 'warn'); return; }
     say(`${cadKind(t.sig.kind).label}: ${n} found${replaced.length ? ' · replaced the earlier ' + cadKind(t.sig.kind).label : ''}${saved ? ' · saved on this device for other racks' : ''}.`, 'cad-ok');
   }
   viewer.onEnter = () => { if (teach && teach.step === 'terminals' && !teach.roles) finishTeach(); };

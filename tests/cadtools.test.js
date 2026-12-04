@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const src = f => fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8');
 const C = new Function(src('pdf.js') + src('cadtools.js').replace(/if \(typeof module[^\n]*\n?/, '') +
-  '\nreturn { pdfDoc, cadDrawShape, cadXform, cadT, cadDimGeom, cadDimText, cadArcPts, cadGroupOf, cadIsShape, CAD_ALIAS, CAD_MENU };')();
+  '\nreturn { pdfDoc, cadDrawShape, cadXform, cadT, cadDimGeom, cadDimText, cadtArcPts, cadGroupOf, cadIsShape, CAD_ALIAS, CAD_MENU };')();
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
 const near = (a, b, e) => Math.abs(a - b) < (e || 1e-6);
@@ -55,7 +55,17 @@ ok(dim.dir === 'v' && near(dim.x2, 0) && near(dim.y2, 10), 'a horizontal dimensi
 ok(JSON.stringify(C.cadGroupOf([['a', 'b'], ['c', 'd']], 'd')) === '["c","d"]' && JSON.stringify(C.cadGroupOf([], 'x')) === '["x"]', 'a click picks the whole group');
 ok(['L', 'PL', 'C', 'A', 'REC', 'M', 'CO', 'RO', 'MI', 'SC', 'AR', 'E', 'T', 'DIM', 'LE', 'TB'].every(k => C.CAD_ALIAS[k]), 'AutoCAD command aliases');
 ok(JSON.stringify(C.CAD_MENU.map(m => m[0])) === '["Draw","Modify","Annotation"]', 'ribbon: Draw, Modify, Annotation');
-ok(C.cadArcPts(0, 0, 1, 350, 10).length >= 8, 'an arc across 0 degrees');
+ok(C.cadtArcPts(0, 0, 1, 350, 10).length >= 8, 'an arc across 0 degrees');
+
+/* The page loads every script into one global scope: a name defined twice silently replaces
+   the first (cadtools' own cadArcPts once replaced the DXF reader's, so arcs read as NaN). */
+const scripts = [...fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').matchAll(/<script src="js\/([^"]+)"/g)].map(m => m[1]);
+const seen = new Map(), twice = [];
+for (const f of scripts) for (const m of src(f).matchAll(/^(?:async )?function ([\w$]+)|^(?:const|let|var|class) ([\w$]+)/gm)) {
+  const name = m[1] || m[2];
+  if (seen.has(name)) twice.push(name + ' (' + seen.get(name) + ', ' + f + ')'); else seen.set(name, f);
+}
+ok(scripts.length >= 8 && !twice.length, 'no top-level name is defined in two page scripts: ' + twice.join('; '));
 
 doc.bytes().then(b => {
   ok(Buffer.from(b).toString('latin1').startsWith('%PDF'), 'every shape draws into a PDF');

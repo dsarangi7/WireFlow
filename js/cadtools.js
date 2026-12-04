@@ -20,7 +20,7 @@ const cadR = v => Math.round(v * 1000) / 1000;
 const cadStroke = a => ({ color: a.color || CAD_INK, w: a.lw || 0.3, dash: CAD_STYLES[a.style || 'solid'] || null });
 
 /** Points of an arc (flat), counter-clockwise from a0 to a1 degrees. */
-function cadArcPts(cx, cy, r, a0, a1) {
+function cadtArcPts(cx, cy, r, a0, a1) {
   let e = a1;
   while (e <= a0) e += 360;
   const n = Math.max(6, Math.ceil((e - a0) / 5)), out = [];
@@ -66,7 +66,7 @@ function cadDrawShape(doc, a) {
     doc.circle(a.cx, a.cy, a.r, st);
     if (screen) doc.circle(a.cx, a.cy, a.r, { color: 'rgba(0,0,0,0)', w: 2.4 });
   } else if (a.kind === 'arc') {
-    const q = cadArcPts(a.cx, a.cy, a.r, a.a0, a.a1);
+    const q = cadtArcPts(a.cx, a.cy, a.r, a.a0, a.a1);
     doc.poly(q, st); hit(q);
   } else if (a.kind === 'dim') {
     const g = cadDimGeom(a), size = a.size || 2.2, thin = { color: col, w: 0.2 };
@@ -617,4 +617,4 @@ function cadTools(env) {
   return { start: start, cancel: cancel, active: () => !!cmd, copySel: copySel, group: () => group(env.getSel()), ungroup: () => ungroup(env.getSel()), erase: () => erase(env.getSel()) };
 }
 
-if (typeof module !== 'undefined') module.exports = { cadDrawShape, cadXform, cadT, cadDimGeom, cadDimText, cadArcPts, cadGroupOf, cadIsShape, CAD_SHAPES, CAD_ALIAS, CAD_MENU };
+if (typeof module !== 'undefined') module.exports = { cadDrawShape, cadXform, cadT, cadDimGeom, cadDimText, cadtArcPts, cadGroupOf, cadIsShape, CAD_SHAPES, CAD_ALIAS, CAD_MENU };

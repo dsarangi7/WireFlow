@@ -25,6 +25,9 @@
 `cadToSvg`, `cadFeatures`/`cadFeatureIndex`, `cadTeachSignature` (box + terminals → signature),
 `cadFindMatches`, `cadRefineSignature`, `cadRecognise` (all copies of all signatures, overlap
 ranking), `cadProposeNumbers` (SSC order from the MSM), `cadSummary`.
+Modules (`cadMatchOpts`): a copy scoring ≥ 0.5 overall and ≥ 0.9 on the inner 80 % of the box,
+in line with an exact copy, counts as `similar` (top/bottom row next to the frame). Modules are
+never dropped for lying inside another part; `cadCoveredBy` names the part boxed too large.
 
 ## cadwire.js
 - Scale: `CADW_K`, `cadwU`. Geometry: `cadwLen`, `cadwClean`, `cadwSegCross`, `cadwCrossings`,

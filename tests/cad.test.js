@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '../js/cad.js'), 'utf8');
 const C = new Function(src + '\nreturn { cadParseDxf, cadFlatten, cadToSvg, cadSummary, cadBulgePts, cadSplinePts, cadArcSegments,' +
-  ' cadFeatures, cadFeatureIndex, cadTeachSignature, cadRefineSignature, cadFindMatches, cadRecognise, cadProposeNumbers, cadOutranked, cadOverlap };')();
+  ' cadFeatures, cadFeatureIndex, cadTeachSignature, cadRefineSignature, cadFindMatches, cadRecognise, cadProposeNumbers, cadOutranked, cadOverlap, cadMatchOpts, cadCoveredBy };')();
 
 let passed = 0;
 function check(name, fn) { fn(); passed++; }
@@ -465,6 +465,57 @@ check('a part matched inside a more detailed part of another type is dropped (MS
   assert.ok(cadOk(list).join() === 'ssc,msm@1000,jb', cadOk(list).join());
   function cadOk(l) { return l.filter(c => !C.cadOutranked(c, l)).map(c => c.kind === 'msm' ? 'msm@' + c.x0 : c.kind); }
   near(C.cadOverlap(ssc, fake), (320 * 290) / (410 * 290), 1e-9, 'overlap share of the smaller box');
+});
+
+/* S10203 Rack 1: a loose box catches the rail above the module; the top module has the frame there instead */
+function columnWithRails() {
+  const ents = [];
+  for (let r = 0; r < 4; r++) {
+    ents.push(...modulePart(0, r * 210));
+    if (r < 3) {                                   /* rail between this row and the next */
+      ents.push(['LINE', 10, 5, 20, r * 210 + 190, 11, 395, 21, r * 210 + 190], ['LINE', 10, 5, 20, r * 210 + 196, 11, 395, 21, r * 210 + 196]);
+      for (let k = 0; k < 6; k++) ents.push(['CIRCLE', 10, 30 + k * 60, 20, r * 210 + 193, 40, 1.5]);
+    }
+  }
+  ents.push(['LINE', 10, -20, 20, 3 * 210 + 200, 11, 420, 21, 3 * 210 + 200]); /* frame top */
+  const f = C.cadFlatten(C.cadParseDxf(dxf(ents)));
+  return C.cadFeatureIndex(C.cadFeatures(f), 1);
+}
+
+check('a module that differs only at its edges (top row) is found as a similar copy', () => {
+  const index = columnWithRails();
+  const sig = C.cadRefineSignature(index, C.cadTeachSignature(index, { x0: -5, y0: 205, x1: 405, y1: 410 }, { kind: 'module' }));
+  assert.strictEqual(C.cadFindMatches(index, sig).length, 3, 'exact matching misses the top row');
+  const hits = C.cadFindMatches(index, sig, C.cadMatchOpts(sig));
+  assert.strictEqual(hits.length, 4);
+  const sim = hits.filter(h => h.similar);
+  assert.strictEqual(sim.length, 1); near(sim[0].y0, 3 * 210 - 5);
+  assert.strictEqual(C.cadRecognise(index, [sig]).length, 4, 'recognition uses the same rule');
+  assert.strictEqual(C.cadMatchOpts({ kind: 'ssc' }), undefined, 'only modules take similar copies');
+});
+
+check('modules are never hidden by another part boxed around them; that part is reported', () => {
+  const { index } = rackDrawing();
+  const mod = C.cadTeachSignature(index, { x0: 495, y0: 415, x1: 905, y1: 595 }, { kind: 'module' });
+  const huge = C.cadTeachSignature(index, { x0: -105, y0: -55, x1: 2405, y1: 600 }, { kind: 'ssc' });
+  assert.ok(huge.features.length > mod.features.length);
+  const comps = C.cadRecognise(index, [mod, huge]);
+  const mods = comps.filter(c => c.kind === 'module');
+  assert.strictEqual(mods.length, 9);
+  assert.deepStrictEqual([...C.cadCoveredBy(mods, comps)], [['ssc', 9]]);
+  const ok = C.cadRecognise(index, [mod, C.cadTeachSignature(index, { x0: 1495, y0: -5, x1: 1905, y1: 385 }, { kind: 'ssc' })]);
+  assert.strictEqual(C.cadCoveredBy(ok.filter(c => c.kind === 'module'), ok).size, 0, 'a tight SSC covers no module');
+});
+
+check('a part saved with broken arc features (NaN, 1-4 Dec 2026) still finds every copy', () => {
+  const { index } = rackDrawing();
+  const sig = C.cadTeachSignature(index, { x0: 495, y0: 415, x1: 905, y1: 595 }, { kind: 'module' });
+  const junk = Array.from({ length: 3000 }, () => ({ key: 'p|14|-Infinity|-Infinity', dx: null, dy: null }));
+  const saved = JSON.parse(JSON.stringify(Object.assign({}, sig, { features: sig.features.concat(junk) })));
+  assert.strictEqual(C.cadFindMatches(index, saved).length, 9);
+  assert.strictEqual(C.cadRecognise(index, [saved]).length, 9);
+  const nan = C.cadFeatures({ circles: [], polylines: [{ pts: [NaN, NaN, NaN, NaN] }, { pts: [0, 0, 5, 0] }] });
+  assert.strictEqual(nan.length, 1, 'a polyline without usable points gives no feature');
 });
 
 console.log(`CAD reader tests passed: ${passed}${real ? '' : ' (set WIREFLOW_DXF to also check a real drawing)'}`);

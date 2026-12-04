@@ -512,10 +512,25 @@ function cadFeatures(flat) {
       if (a[i] < x0) x0 = a[i]; if (a[i] > x1) x1 = a[i];
       if (a[i + 1] < y0) y0 = a[i + 1]; if (a[i + 1] > y1) y1 = a[i + 1];
     }
+    if (!(x1 >= x0 && y1 >= y0)) continue;   /* no usable points (NaN): it would count as inside every box */
     out.push({ key: 'p|' + (a.length / 2) + '|' + (x1 - x0).toFixed(1) + '|' + (y1 - y0).toFixed(1),
       x: (x0 + x1) / 2, y: (y0 + y1) / 2, x0: x0, y0: y0, x1: x1, y1: y1 });
   }
   return out;
+}
+
+/**
+ * True for a usable signature feature. Parts taught between 1 and 4 Dec 2026 hold thousands
+ * of broken arc features (a name clash made every arc NaN, so each counted as inside the
+ * box: key "p|14|-Infinity|-Infinity", dx null). Skipping them makes those parts work again.
+ */
+function cadFeatOk(f) {
+  return !!f && Number.isFinite(f.dx) && Number.isFinite(f.dy) && !/Infinity|NaN/.test(f.key);
+}
+/** The signature's usable features (see cadFeatOk). */
+function cadSigFeatures(sig) {
+  const f = sig.features || [];
+  return f.every(cadFeatOk) ? f : f.filter(cadFeatOk);
 }
 
 /** Spatial index over features: key -> grid cell -> features. */
@@ -590,8 +605,15 @@ function cadTeachSignature(index, box, meta) {
  * @return {Array<Object>} Matches {x0,y0,x1,y1, score, mirrored, terminals:[{role,x,y}]} sorted by x then y.
  */
 function cadFindMatches(index, sig, opts) {
-  const o = Object.assign({ tol: 0.1, minScore: 0.8, mirror: false }, opts || {});
-  const feats = sig.features;
+  const o = Object.assign({ tol: 0.1, minScore: 0.8, mirror: false, similar: 0, inner: 0.9, inset: 0.1 }, opts || {});
+  const feats = cadSigFeatures(sig);
+  /* Similar copies: the top or bottom module of a rack sits next to the frame instead of
+     another module, so a loose box's rails and frame lines differ there. Such a copy counts
+     when it scores at least `similar` overall, at least `inner` on the geometry well inside
+     the box (the part itself), and lines up with an exact copy's column or row. */
+  const innerFeats = o.similar > 0 ? feats.filter(f => f.dx > o.inset * sig.w && f.dx < (1 - o.inset) * sig.w &&
+    f.dy > o.inset * sig.h && f.dy < (1 - o.inset) * sig.h) : [];
+  const floor = innerFeats.length >= 8 && o.similar < o.minScore ? o.similar : o.minScore;
   if (!feats.length) return [];
   /* Anchors: several signature features of different keys, spread from rare to
      common. A single rarest feature can belong to the taught copy's
@@ -626,11 +648,16 @@ function cadFindMatches(index, sig, opts) {
       const at = (f) => [ox + (mirrored ? sig.w - f.dx : f.dx), oy + f.dy];
       let ok = 0;
       for (const f of sample) { const p = at(f); if (cadIndexHas(index, f.key, p[0], p[1], o.tol)) ok++; }
-      if (ok / sample.length < o.minScore - 0.05) continue;
+      if (ok / sample.length < floor - 0.05) continue;
       ok = 0;
       for (const f of feats) { const p = at(f); if (cadIndexHas(index, f.key, p[0], p[1], o.tol)) ok++; }
       const score = ok / feats.length;
-      if (score < o.minScore) continue;
+      if (score < floor) continue;
+      if (score < o.minScore) {
+        let inn = 0;
+        for (const f of innerFeats) { const p = at(f); if (cadIndexHas(index, f.key, p[0], p[1], o.tol)) inn++; }
+        if (inn / innerFeats.length < o.inner) continue;
+      }
       hits.push({
         x0: ox, y0: oy, x1: ox + sig.w, y1: oy + sig.h, score: score, mirrored: mirrored,
         terminals: sig.terminals.map(t => ({ role: t.role, x: ox + (mirrored ? sig.w - t.dx : t.dx), y: oy + t.dy })),
@@ -641,12 +668,19 @@ function cadFindMatches(index, sig, opts) {
   hits.sort((a, b) => b.score - a.score || a.x0 - b.x0 || a.y0 - b.y0);
   const kept = [];
   const area = (r) => Math.max(0, r.x1 - r.x0) * Math.max(0, r.y1 - r.y0);
+  const line = Math.max(o.tol, 0.01 * Math.max(sig.w, sig.h));
   for (const h of hits) {
     const clash = kept.some(k => {
       const ix = Math.min(h.x1, k.x1) - Math.max(h.x0, k.x0), iy = Math.min(h.y1, k.y1) - Math.max(h.y0, k.y0);
       return ix > 0 && iy > 0 && ix * iy > 0.3 * Math.min(area(h), area(k));
     });
-    if (!clash) kept.push(h);
+    if (clash) continue;
+    if (h.score < o.minScore) {
+      /* a similar copy counts only in line with an exact one */
+      if (!kept.some(k => k.score >= o.minScore && (Math.abs(k.x0 - h.x0) <= line || Math.abs(k.y0 - h.y0) <= line))) continue;
+      h.similar = true;
+    }
+    kept.push(h);
   }
   kept.sort((a, b) => a.x0 - b.x0 || b.y0 - a.y0);
   return kept;
@@ -689,7 +723,7 @@ function cadCountInside(grid, x0, y0, x1, y1) {
 function cadRefineSignature(index, sig, opts) {
   const o = Object.assign({ tol: 0.1, bar: 0.15, keyBar: 0.25, spread: 0.6, support: 0.5, extra: 0.5 }, opts || {});
   const grid = cadBoxGrid(index);
-  const feats = sig.features;
+  const feats = cadSigFeatures(sig);
   const keyId = new Map();
   for (const f of feats) if (!keyId.has(f.key)) keyId.set(f.key, keyId.size);
   /* extent of the taught geometry, for the spread test below */
@@ -773,12 +807,14 @@ function cadRefineSignature(index, sig, opts) {
 function cadRecognise(index, sigs, opts) {
   const all = [];
   sigs.forEach((sig, si) => {
-    for (const m of cadFindMatches(index, sig, opts)) all.push(Object.assign({ kind: sig.kind, name: sig.name, sig: si, size: sig.w * sig.h, detail: sig.features.length }, m));
+    for (const m of cadFindMatches(index, sig, cadMatchOpts(sig, opts))) all.push(Object.assign({ kind: sig.kind, name: sig.name, sig: si, size: sig.w * sig.h, detail: cadSigFeatures(sig).length }, m));
   });
   all.sort((a, b) => b.size - a.size || b.score - a.score);
   const kept = [];
   for (const c of all) {
-    const inside = kept.some(k => k.kind !== c.kind &&
+    /* No other part holds a battery module: a module inside another part's box means
+       that part was boxed too large, so the module stays (cadCoveredBy reports it). */
+    const inside = c.kind !== 'module' && kept.some(k => k.kind !== c.kind &&
       c.x0 >= k.x0 - 0.5 && c.x1 <= k.x1 + 0.5 && c.y0 >= k.y0 - 0.5 && c.y1 <= k.y1 + 0.5);
     if (!inside) kept.push(c);
   }
@@ -787,7 +823,29 @@ function cadRecognise(index, sigs, opts) {
   return kept.map(c => {
     n[c.kind] = (n[c.kind] || 0) + 1;
     return { id: c.kind + '-' + n[c.kind], kind: c.kind, name: c.name, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, score: c.score, mirrored: c.mirrored, terminals: c.terminals, detail: c.detail };
-  }).filter((c, i, list) => !cadOutranked(c, list));
+  }).filter((c, i, list) => c.kind === 'module' || !cadOutranked(c, list));
+}
+
+/** Match options per part: modules also take similar copies in line with exact ones. */
+function cadMatchOpts(sig, opts) {
+  return sig.kind === 'module' ? Object.assign({ similar: 0.5 }, opts || {}) : opts;
+}
+
+/**
+ * Parts of another kind whose box covers a module copy: such a part was boxed too
+ * large (no AYK part holds a battery module).
+ * @param {Array<Object>} modules Module copies {x0,y0,x1,y1}.
+ * @param {Array<Object>} comps Components already found.
+ * @return {Map<string,number>} Part kind -> number of modules it covers.
+ */
+function cadCoveredBy(modules, comps) {
+  const out = new Map();
+  for (const c of comps) {
+    if (c.kind === 'module') continue;
+    const n = modules.filter(m => cadOverlap(m, c) >= 0.5).length;
+    if (n) out.set(c.kind, (out.get(c.kind) || 0) + n);
+  }
+  return out;
 }
 
 /** Share of the smaller box covered by the other one (0..1). */
