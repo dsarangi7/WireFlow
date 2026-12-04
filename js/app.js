@@ -171,7 +171,7 @@ function foldersSave(list) {
   try { wfStorage.setItem(FOLDERS_KEY, JSON.stringify(list)); return true; } catch (e) { return false; }
 }
 function folderLabel(f) { return f ? f.number + (f.name ? ' · ' + f.name : '') : 'Not in a project'; }
-/** A small right-click menu at the pointer: items [[label, action, danger?]]; closes on any click or Esc. */
+/** A small right-click menu at the pointer: items [[label, action, danger?]]; closes on any click, Esc or page change. */
 function wfMenu(ev, items) {
   ev.preventDefault();
   const old = document.getElementById('wf-menu'); if (old) old.remove();
@@ -181,7 +181,8 @@ function wfMenu(ev, items) {
   document.body.appendChild(m);
   m.style.left = Math.min(ev.clientX, window.innerWidth - m.offsetWidth - 6) + 'px';
   m.style.top = Math.min(ev.clientY, window.innerHeight - m.offsetHeight - 6) + 'px';
-  const close = () => { m.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', key, true); };
+  const close = () => { m.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', key, true); window.removeEventListener('hashchange', close); };
+  window.addEventListener('hashchange', close); /* going to another page closes it too */
   const away = e => { if (!m.contains(e.target)) close(); };
   const key = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   setTimeout(() => { document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', key, true); });
@@ -3651,7 +3652,9 @@ async function renderSheetPage(id, copy) {
     });
   }
   let page = Math.max(1, Math.min(st.pages.count || 1, +(new URLSearchParams(location.hash.split('?')[1] || '').get('page')) || 1));
+  let fixedMoved = new Set();   /* notes / legend moved in this change (see moveFixed) */
   function render() {
+    fixedMoved = new Set();
     const svg = sheetSvgTarget();
     page = Math.min(page, sheetPagesOf(st, wiring).count);
     P = sheetDraw(svg, Object.assign(model(), { rack: false, interactive: true, page: page, logo: logo ? { src: logo.src, w: logo.w, h: logo.h } : null }));
@@ -4099,6 +4102,7 @@ async function renderSheetPage(id, copy) {
   function moveShItem(id, dx, dy) {
     const a = addedOf(id);
     if (a) { const b = cadXform(a, cadT.move(dx, dy)); for (const k of Object.keys(a)) delete a[k]; Object.assign(a, b); return; }
+    if (fixedKey(id)) { moveFixed(id, dx, dy); return; }
     const el = $('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"][data-drag]`);
     if (!el) return;
     const kind = el.dataset.drag;
@@ -4109,6 +4113,16 @@ async function renderSheetPage(id, copy) {
       st.edits.labels[el.dataset.id] = [o[0] + dx / P.k, o[1] + dy / P.k];
     } else if (kind === 'plug') { const o = st.edits.plugLabel || [-30, -2]; st.edits.plugLabel = [o[0] + dx, o[1] + dy]; }
     else if (kind === 'ground') { const o = st.edits.ground || [0, 0]; st.edits.ground = [o[0] + dx, o[1] + dy]; }
+  }
+  /* the notes block and the legend box (every legend line moves the whole box, once per move) */
+  const fixedKey = id => id === 'notes' ? 'notes' : /^legend:/.test(id) ? 'legend' : null;
+  function moveFixed(id, dx, dy) {
+    const k = fixedKey(id);
+    if (!k || fixedMoved.has(k)) return;
+    fixedMoved.add(k);
+    st.edits.offsets = st.edits.offsets || {};
+    const o = st.edits.offsets[k] || [0, 0];
+    st.edits.offsets[k] = [Math.round((o[0] + dx) * 10) / 10, Math.round((o[1] + dy) * 10) / 10];
   }
   /* a copy of one of the sheet's own words (a note, label, name): your own text, same words */
   function copyShText(id, dx, dy) {
@@ -4230,8 +4244,12 @@ async function renderSheetPage(id, copy) {
       const a = addedOf(dEl.dataset.id);
       if (!a) return;
       drag = { kind: 'added', start: s0, el: dEl, a: a, id: a.id };
+    } else if (eEl && !dEl && fixedKey(eEl.dataset.edit)) {
+      /* the notes or a legend line: click to select, drag to move the notes block / legend box */
+      const id = eEl.dataset.edit, k = fixedKey(id);
+      const els = Array.from($('sh-g').querySelectorAll(k === 'legend' ? '[data-edit^="legend:"]' : '[data-edit="notes"]'));
+      drag = { kind: 'multi', single: id, start: s0, ids: [id], els: els, t0: els.map(e => e.getAttribute('transform') || '') };
     } else if (eEl && !dEl) {
-      /* a note or legend line: click to select (they stay where the format puts them) */
       drag = { kind: 'pick', id: eEl.dataset.edit };
     } else if (dEl) {
       const kind = dEl.dataset.drag;
@@ -4352,7 +4370,7 @@ async function renderSheetPage(id, copy) {
     if (d.kind === 'pan') { if (shSel) { shSel = null; showShSel(); } return; }
     if (d.kind === 'pick') { pickSh(d.id); return; }
     if (d.kind === 'multi') {
-      if (!d.moved) return;
+      if (!d.moved) { if (d.single) pickSh(d.single); return; }
       remember();
       for (const x of d.ids) moveShItem(x, d.dx, d.dy);
       render(); save(); showShSel();

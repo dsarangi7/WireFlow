@@ -140,6 +140,8 @@ function checkPdf(bytes) {
   ok('two racks: each rack keeps its own grounding point', M.grounds.length === 1 && M.ground0.x < bounds.maxX && M.grounds[0].x > bounds.maxX + 600);
   const half = L.sheetMergeRacks([rackOf('r1', 'Rack 2', 1), rackOf('r2', 'Rack 3', 0.5)], 600);
   ok('two racks: a rack drawn at another scale is brought to the first rack\'s units', Math.abs((half.racks[1].bounds.maxX - half.racks[1].bounds.minX) - 2 * (bounds.maxX - bounds.minX)) < 1e-6);
+  const loose = L.sheetMergeRacks([rackOf('r1', 'Rack 1', 456 / 400.45), rackOf('r2', 'Rack 2', 490 / 400.45)], 600);
+  ok('two racks: modules boxed a little looser on one rack do not resize it (same size on the sheet)', Math.abs((loose.racks[1].bounds.maxX - loose.racks[1].bounds.minX) - (bounds.maxX - bounds.minX)) < 1e-6);
   const svgM = L.sheetSvgTarget();
   L.sheetDraw(svgM, { bounds: M.flat.bounds, jbs: M.jbs, parts: M.parts, wiring: M.wiring, settings: L.sheetSettings({}, 'x'), components: M.components, grounds: M.grounds, ground0: M.ground0, interactive: true });
   const outM = svgM.svg();

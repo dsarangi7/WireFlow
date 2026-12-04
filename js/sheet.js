@@ -62,6 +62,18 @@ function sheetSettings(saved, name) {
  * are first laid out as if none had moved, so moving one never moves another.
  * Returns one model: { flat, jbs, parts, wiring, components, ground0, grounds, racks, layoutBounds }.
  */
+/**
+ * Factor that brings a further rack to the first rack's drawing units. Each rack's unit comes from
+ * its module boxes (sheetUnit), so a box drawn a little looser, or another module model, gives a
+ * slightly different unit for a rack drawn at the same scale; scaling by it made racks on one sheet
+ * different sizes. Racks of one project are drawn at the same scale unless the units differ
+ * clearly (1:1 next to 1:44), so only a clear difference (more than 1.5x) is scaled.
+ */
+function sheetRackScale(u0, u) {
+  const k = u0 / (u > 0 ? u : 1);
+  return k > 1.5 || k < 1 / 1.5 ? k : 1;
+}
+
 function sheetMergeRacks(racks, gapMm, shifts) {
   const u0 = racks[0].unit > 0 ? racks[0].unit : 1;
   const out = { flat: { polylines: [], circles: [], texts: [], bounds: null }, jbs: [], parts: [], components: [], grounds: [], racks: [],
@@ -69,7 +81,7 @@ function sheetMergeRacks(racks, gapMm, shifts) {
   const names = new Set(), linkNames = new Map(), ends = [];
   let right = null, floor = null, anyWiring = false;
   racks.forEach((r, i) => {
-    const B = r.flat.bounds, k = u0 / (r.unit > 0 ? r.unit : 1);
+    const B = r.flat.bounds, k = sheetRackScale(u0, r.unit);
     const dx = i ? right + gapMm * u0 - B.minX * k : 0, dy = i ? floor - B.minY * k : 0;
     const sh = (shifts && shifts[r.key]) || [0, 0], sx = (+sh[0] || 0) * u0, sy = (+sh[1] || 0) * u0;
     const X = x => x * (i ? k : 1) + dx + sx, Y = y => y * (i ? k : 1) + dy + sy, sc = i ? k : 1;
@@ -344,6 +356,8 @@ function sheetEd(ia, id, o, drag) {
 /* ---------------- the fixed format (frame, notes, legend, title block) ---------------- */
 function sheetFrame(doc, st, nStrings, logo, ia) {
   const F = st.fields, E = st.edits;
+  /* the notes and the legend box sit where the format puts them, moved by the engineer's offset */
+  const off = k => { const o = (E && E.offsets && E.offsets[k]) || [0, 0]; return [+o[0] || 0, +o[1] || 0]; };
   const thin = { w: 0.18 }, med = { w: 0.35 }, bold = { w: 0.6 };
   /* border and zone marks: 8 columns (8 … 1 from left), 6 rows (A … F from bottom) */
   doc.rect(5, 5, 410, 287, med).rect(10, 10, 400, 277, bold);
@@ -377,8 +391,9 @@ function sheetFrame(doc, st, nStrings, logo, ia) {
       for (const para of paras) notes.push(...sheetWrap(para, NOTE, 98, true));
       if (NOTE * 0.75 + (notes.length - 1) * step <= 51 - 11.5) break;
     }
+    const [nx, ny] = off('notes');
     if (ia) doc.group(true, { cls: 'sh-edit', data: { edit: 'notes' } });
-    notes.forEach((t, i) => doc.text(t, 12, 51 - NOTE * 0.75 - i * step, { size: NOTE, bold: true }));
+    notes.forEach((t, i) => doc.text(t, 12 + nx, 51 - NOTE * 0.75 - i * step + ny, { size: NOTE, bold: true }));
     if (ia) doc.group(false);
   }
   /* confidentiality (fixed) */
@@ -440,10 +455,11 @@ function sheetFrame(doc, st, nStrings, logo, ia) {
   if (st.plugs) legend.push(['plugB', 'Customer Side Power Line: 0.6kV/1kV, 1*95mm²'], ['plugA', 'Customer Side Power Line: 0.6kV/1kV, 1*95mm²']);
   legend = legend.filter(l => !sheetHidden(E, 'legend:' + l[0])).map(l => [l[0], sheetWords(E, 'legend:' + l[0], l[1])]);
   /* boxed, bold, sitting on top of the title block (as on DWG2396) */
-  const lh = 4.5, boxH = legend.length * lh + 2.6, bx = 276;
-  if (legend.length) doc.rect(bx, 55, 410 - bx, boxH, { w: 0.35 });
+  const [lx, ly] = off('legend');
+  const lh = 4.5, boxH = legend.length * lh + 2.6, bx = 276 + lx, by = 55 + ly;
+  if (legend.length) doc.rect(bx, by, 134, boxH, { w: 0.35 });
   legend.forEach((l, i) => {
-    const y = 55 + boxH - 4.1 - i * lh;
+    const y = by + boxH - 4.1 - i * lh;
     doc.line(bx + 3, y + 0.9, bx + 10, y + 0.9, { w: 0.55, color: SHEET_COLORS[l[0]] });
     doc.text(l[1], bx + 12, y, sheetEd(ia, 'legend:' + l[0], { size: 2.55, bold: true }));
   });
