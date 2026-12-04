@@ -236,6 +236,7 @@ const cadIcon = k => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none
  * env: {
  *   mountAfter: element the ribbon goes after;  svg: the sheet <svg>;  layer(): the <g> drawn in
  *   toSheet(ev) -> [x, y] sheet mm (Y up);  hitId(ev) -> the selectable item under the pointer
+ *   selectable() -> [[id, element], ...] every selectable item (for window / crossing selection)
  *   getSel() / setSel(ids);  groups() -> live array of id groups (saved with the sheet)
  *   item(id) -> the live added item or null;  add(obj) -> obj with id (and page) added
  *   moveOther(id, dx, dy), copyOther(id, dx, dy) -> new id | null, eraseIds(ids)
@@ -312,7 +313,7 @@ function cadTools(env) {
     cmd = { name: name, pts: [], last: null, sel: env.getSel().slice() };
     svg.classList.add('cad-cmd-on');
     input.value = '';
-    if (needSel.includes(name) && !cmd.sel.length) { cmd.selecting = true; ask(`${TITLE[name]} Select objects (click; Shift adds), then Enter:`); return; }
+    if (needSel.includes(name) && !cmd.sel.length) { cmd.selecting = true; ask(`${TITLE[name]} Select objects (click, or drag a window), then Enter / right-click:`); return; }
     begin();
   }
   function begin() {
@@ -327,13 +328,18 @@ function cadTools(env) {
       dim: `${T} Specify first extension line origin:`, dimal: `${T} Specify first extension line origin:`, leader: `${T} Specify leader arrowhead location:`,
       table: `${T} Specify insertion point (top-left corner):` }[n]);
   }
+  /* as in AutoCAD, a Modify command ends with nothing selected: the next Move / Copy asks
+     "Select objects" again instead of quietly reusing the last items */
+  const endSel = () => { if (cmd && needSel.includes(cmd.name)) env.setSel([]); };
   function done(msg) {
     if (msg) env.say(msg, 'cad-ok');
+    endSel();
     cmd = null; idle();
   }
   function cancel(quiet) {
     if (!cmd) return;
     /* a polyline or leader in progress is kept as far as it was drawn (Enter does the same) */
+    endSel();
     cmd = null; idle();
     if (!quiet) env.say('Command cancelled.');
   }
@@ -390,18 +396,69 @@ function cadTools(env) {
     env.say(`${made.length} cop${made.length === 1 ? 'y' : 'ies'} made, 5 mm down and right: drag ${made.length === 1 ? 'it' : 'them'} into place.`, 'cad-ok');
   }
 
+  /* ---- "Select objects", as in AutoCAD: click an item (a few pixels off still picks it), or
+     click/drag on empty paper for a window: left to right = window (only what is fully inside),
+     right to left = crossing (everything it touches). Shift + click/window removes. ---- */
+  const PICK = 5;   /* pick box, screen pixels each side */
+  const idAt = (x, y) => {
+    const id = env.hitId({ target: document.elementFromPoint(x, y) || svg });
+    if (id) return id;
+    /* nothing exactly under the pointer: the nearest item inside the pick box */
+    for (let r = 1; r <= PICK; r++) for (const [dx, dy] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, -r], [r, -r], [-r, r]]) {
+      const el = document.elementFromPoint(x + dx, y + dy);
+      const h = el && svg.contains(el) ? env.hitId({ target: el }) : null;
+      if (h) return h;
+    }
+    return null;
+  };
+  const selectable = () => (env.selectable ? env.selectable() : []);
+  function addToSel(ids, remove) {
+    const all = [];
+    for (const id of ids) for (const x of cadGroupOf(env.groups(), id)) if (!all.includes(x)) all.push(x);
+    cmd.sel = remove ? cmd.sel.filter(x => !all.includes(x)) : cmd.sel.concat(all.filter(x => !cmd.sel.includes(x)));
+    env.setSel(cmd.sel);
+    ask(`${TITLE[cmd.name]} ${cmd.sel.length} selected. Select more (click or window), or Enter / right-click to go on:`);
+  }
+  function windowIds(a, b) {
+    const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+    const crossing = b[0] < a[0];
+    const boxes = new Map();
+    for (const [id, el] of selectable()) {
+      const r = el.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      const bx = boxes.get(id);
+      boxes.set(id, bx ? [Math.min(bx[0], r.left), Math.min(bx[1], r.top), Math.max(bx[2], r.right), Math.max(bx[3], r.bottom)] : [r.left, r.top, r.right, r.bottom]);
+    }
+    const out = [];
+    for (const [id, r] of boxes) {
+      const inside = r[0] >= x0 && r[2] <= x1 && r[1] >= y0 && r[3] <= y1;
+      const touch = r[0] <= x1 && r[2] >= x0 && r[1] <= y1 && r[3] >= y0;
+      if (crossing ? touch : inside) out.push(id);
+    }
+    return out;
+  }
+  function drawWindow(b) {
+    const w = cmd.win, a = env.toSheet({ clientX: w.c[0], clientY: w.c[1] }), q = env.toSheet(b.ev);
+    const crossing = b.c[0] < w.c[0];
+    const x = Math.min(a[0], q[0]), y = Math.min(a[1], q[1]), ww = Math.abs(q[0] - a[0]), hh = Math.abs(q[1] - a[1]);
+    pvLayer().innerHTML = `<rect x="${x}" y="${y}" width="${ww}" height="${hh}" fill="${crossing ? 'rgba(22,163,74,.12)' : 'rgba(37,99,235,.12)'}" stroke="${crossing ? '#16a34a' : '#2563eb'}" stroke-width="0.3"${crossing ? ' stroke-dasharray="1.5 1"' : ''}/>`;
+  }
+  function finishWindow(c, shift) {
+    const w = cmd.win; cmd.win = null; clearPv();
+    addToSel(windowIds(w.c, c), shift || w.shift);
+  }
+  function selectDown(ev) {
+    const c = [ev.clientX, ev.clientY];
+    if (cmd.win) { finishWindow(c, ev.shiftKey); return; }      /* second corner of a click-click window */
+    const id = idAt(ev.clientX, ev.clientY);
+    if (id) { addToSel([id], ev.shiftKey); return; }
+    cmd.win = { c: c, shift: ev.shiftKey, dragging: true };
+    ask(`${TITLE[cmd.name]} Specify opposite corner (left to right: window, right to left: crossing):`);
+  }
+
   function click(p, ev) {
     const n = cmd.name, T = TITLE[n], P = cmd.pts;
-    if (cmd.selecting) {
-      const id = env.hitId(ev);
-      if (!id) return;
-      const ids = cadGroupOf(env.groups(), id);
-      const on = ids.every(x => cmd.sel.includes(x));
-      cmd.sel = on ? cmd.sel.filter(x => !ids.includes(x)) : cmd.sel.concat(ids.filter(x => !cmd.sel.includes(x)));
-      env.setSel(cmd.sel);
-      ask(`${T} ${cmd.sel.length} selected. Click more, or Enter to go on:`);
-      return;
-    }
+    if (cmd.selecting) { selectDown(ev); return; }
     P.push(p); cmd.last = p;
     switch (n) {
       case 'line':
@@ -506,6 +563,7 @@ function cadTools(env) {
     }
     input.value = '';
     if (cmd.selecting) {
+      if (cmd.win) { cmd.win = null; clearPv(); }
       if (!cmd.sel.length) { cancel(); return; }
       cmd.selecting = false; begin(); return;
     }
@@ -559,8 +617,9 @@ function cadTools(env) {
   }
 
   /* preview while the pointer moves */
-  function move(p) {
+  function move(p, ev) {
     const n = cmd.name, P = cmd.pts, last = P[P.length - 1];
+    if (cmd.selecting && cmd.win && ev) { drawWindow({ c: [ev.clientX, ev.clientY], ev: ev }); return; }
     if (cmd.selecting || !P.length) { clearPv(); return; }
     switch (n) {
       case 'line': pvLayer().innerHTML = rubber(last, p); break;
@@ -590,12 +649,19 @@ function cadTools(env) {
     if (ev.button !== 0) return;
     click(pointOf(ev), ev);
   }, true);
-  svg.addEventListener('pointermove', ev => { if (cmd) { ev.stopPropagation(); move(pointOf(ev)); } }, true);
+  svg.addEventListener('pointermove', ev => { if (cmd) { ev.stopPropagation(); move(pointOf(ev), ev); } }, true);
+  /* a window dragged out: let go to finish it; a plain click on empty paper waits for the second corner */
+  document.addEventListener('pointerup', ev => {
+    const w = cmd && cmd.selecting && cmd.win;
+    if (!w || !w.dragging) return;
+    w.dragging = false;
+    if (Math.hypot(ev.clientX - w.c[0], ev.clientY - w.c[1]) > 4) finishWindow([ev.clientX, ev.clientY], ev.shiftKey);
+  }, true);
   svg.addEventListener('contextmenu', ev => { if (!cmd) return; ev.stopPropagation(); ev.preventDefault(); enter(input.value); }, true);
   svg.addEventListener('dblclick', ev => { if (cmd) { ev.stopPropagation(); ev.preventDefault(); } }, true);
   input.addEventListener('keydown', ev => {
     if (ev.key === 'Enter' || (ev.key === ' ' && !cmd && input.value.trim())) { ev.preventDefault(); const v = input.value; input.value = ''; enter(v); if (!cmd) input.blur(); }
-    else if (ev.key === 'Escape') { ev.preventDefault(); input.value = ''; cancel(); input.blur(); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); input.value = ''; if (cmd) cancel(); else env.setSel([]); input.blur(); }
   });
   const keys = ev => {
     if (!document.body.contains(bar)) { document.removeEventListener('keydown', keys, true); return; }
