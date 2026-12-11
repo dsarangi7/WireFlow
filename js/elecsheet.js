@@ -60,10 +60,18 @@ const ELEC_TAG_SIZE = 3.4;
 /* a name entered as a bare number reads with its kind on the sheet: "1" -> "ACDP1", "Rack 1" */
 const elecNamed = (kind, name) => { const t = String(name || '').trim(); return /^\d+$/.test(t) ? (kind === 'Rack' ? 'Rack ' : kind) + t : t; };
 let elecInlineView = null;   /* the P1562 inline connector drawing, set by elecDraw */
-/* how much larger the notes, legend and labels are drawn (setup.textScale, chosen in the sheet
-   editor): 1 = the sizes of DWG2527; AYK found those hard to read (1 Dec 2026), so 1.25 is the default */
-const ELEC_TEXT_SCALES = [[1, 'Normal (as DWG2527)'], [1.25, 'Large'], [1.5, 'Extra large']];
-let elecTextScale = 1.25;
+/* how large the notes, legend and labels are drawn: setup.textSize, the notes' font size in points,
+   2 to 40 (chosen in the sheet editor; AYK 11 Dec 2026, in place of Normal / Large / Extra large).
+   DWG2527's notes are 2.2 mm (about 6 pt); AYK found those hard to read (1 Dec 2026), so 8 pt is
+   the default. An older setup's textScale (1, 1.25, 1.5) reads as the nearest size. */
+const ELEC_PT = 25.4 / 72;   /* one point in mm */
+const ELEC_FONT_SIZES = Array.from({ length: 39 }, (_, i) => i + 2);
+const elecTextSizeOf = setup => {
+  const v = Math.round(+(setup && setup.textSize));
+  if (v >= 2 && v <= 40) return v;
+  return setup && +setup.textScale > 0 ? Math.max(2, Math.min(40, Math.round(setup.textScale * 2.2 / ELEC_PT))) : 8;
+};
+let elecTextScale = 8 * ELEC_PT / 2.2;
 const elecTS = size => size * elecTextScale;
 
 /* ---------- editing ----------
@@ -73,6 +81,7 @@ const elecTS = size => size * elecTextScale;
  *   hide: { id: true }       an item deleted
  *   path: { id: [x, y, …] }  a lead re-routed (its whole polyline)
  *   text: { id: text }       an item's words changed (AYK notes change setup.notes instead)
+ *   font: { id: pt }         an item's font size in points, 2 to 40 (AYK 11 Dec 2026)
  *   add:  [{ id, kind: 'note' | 'tag' | 'text', text, x, y, w }
  *          | { id, kind: 'box', x, y, w, h, style, color } | { id, kind: 'line', pts, style, color }]
  *         items the engineer added (style: 'dashed' (default), 'dotted' or 'solid') }
@@ -97,8 +106,10 @@ function elecItem(doc, id, kind, text, draw, same) {
 /** Wraps a drawing target (pdfDoc, or the editor's SVG target) with one sheet's edits. */
 function elecEditTarget(inner, ed, interactive) {
   ed = ed || {};
-  const mv = ed.move || {}, hide = ed.hide || {}, path = ed.path || {}, txt = ed.text || {}, size = ed.size || {};
-  const seen = {}, stack = [];
+  const mv = ed.move || {}, hide = ed.hide || {}, path = ed.path || {}, txt = ed.text || {}, size = ed.size || {}, font = ed.font || {};
+  const seen = {}, stack = [], ids = [];
+  /* the font size the engineer gave the innermost item being drawn (mm), or null */
+  const fontNow = () => { const id = ids[ids.length - 1]; const v = id ? +font[id] : 0; return v >= 2 && v <= 40 ? v * ELEC_PT : null; };
   /* copies of drawn items: { id, kind: 'clone', of: the item's id, dx, dy, text? } */
   const clones = {};
   for (const c of ed.add || []) if (c.kind === 'clone' && c.of) (clones[c.of] = clones[c.of] || []).push(c);
@@ -112,6 +123,7 @@ function elecEditTarget(inner, ed, interactive) {
       api.lastId = id;
       const open = interactive && inner.group && !hidden && !hide[id];
       stack.push([dx, dy, hidden, open]);
+      ids.push(kind === 'part' || kind === 'leader' ? null : id);
       /* a part drawing takes its move (and size) into the box it is drawn in (elecPart), so the
          leads and tags placed from its ports follow it */
       const o = kind === 'part' ? null : mv[id];
@@ -121,7 +133,8 @@ function elecEditTarget(inner, ed, interactive) {
       if (open) inner.group(true, { cls: 'el-item', data: { id: id, kind: kind, text: shown == null ? '' : shown } });
       return shown;
     },
-    end() { const s = stack.pop(); if (s[3]) inner.group(false); dx = s[0]; dy = s[1]; hidden = s[2]; },
+    end() { const s = stack.pop(); ids.pop(); if (s[3]) inner.group(false); dx = s[0]; dy = s[1]; hidden = s[2]; },
+    fontOf() { return fontNow(); },
     clonesOf(id) { return clones[id] || []; },
     placedOf(id) { return mv[id] || null; },
     sizeOf(id) { return +size[id] > 0 ? +size[id] : 1; },
@@ -129,6 +142,7 @@ function elecEditTarget(inner, ed, interactive) {
       api.lastId = c.id;
       const open = interactive && inner.group && !hidden && !hide[c.id];
       stack.push([dx, dy, hidden, open]);
+      ids.push(c.id);
       dx += c.dx || 0; dy += c.dy || 0;
       if (hide[c.id]) hidden++;
       const shown = c.text != null ? c.text : text;
@@ -158,7 +172,12 @@ function elecEditTarget(inner, ed, interactive) {
     line(x1, y1, x2, y2, o) { return api.poly([x1, y1, x2, y2], o); },
     rect(x, y, w, h, o) { if (!hidden) inner.rect(x + dx, y + dy, w, h, o); return api; },
     circle(cx, cy, r, o) { if (!hidden) inner.circle(o && o.pin ? cx : cx + dx, o && o.pin ? cy : cy + dy, r, o); return api; },
-    text(t, x, y, o) { if (!hidden) inner.text(t, x + dx, y + dy, o); return api; },
+    text(t, x, y, o) {
+      if (hidden) return api;
+      const f = fontNow();
+      inner.text(t, x + dx, y + dy, f ? Object.assign({}, o, { size: f }) : o);
+      return api;
+    },
     image(src, pw, ph, x, y, w, h) { if (!hidden) inner.image(src, pw, ph, x + dx, y + dy, w, h); return api; },
   };
   if (typeof inner.svg === 'function') api.svg = () => inner.svg();
@@ -296,9 +315,9 @@ function elecPart(doc, id, view, box, o) {
 function elecTag(doc, text, x, y, size, raw) {
   size = size || ELEC_TAG_SIZE;
   const draw = t => {
-    const w = pdfTextWidth(t, size, true) + 4, h = size + 2.4;
+    const z = (doc.fontOf && doc.fontOf()) || size, w = pdfTextWidth(t, z, true) + 4, h = z + 2.4;
     doc.rect(x, y, w, h, { fill: ELEC_TAG, stroke: false });
-    doc.text(t, x + 2, y + 1.3, { size: size, bold: true, color: ELEC_INK });
+    doc.text(t, x + 2, y + 1.3, { size: z, bold: true, color: ELEC_INK });
     return w;
   };
   return raw ? draw(text) : elecItem(doc, 'tag:' + text, 'tag', text, draw);
@@ -353,7 +372,7 @@ function elecNoteBox(doc, text, x, top, w, o) {
   o = o || {};
   const draw = (text, id) => {
     /* AYK's notes (and boxes asked to) follow the chosen text size; small tags in tight spots do not */
-    const size = (o.size || 2.2) * (o.id || o.scale ? elecTextScale : 1), lh = size * 1.32, pad = 1.2;
+    const size = (doc.fontOf && doc.fontOf()) || (o.size || 2.2) * (o.id || o.scale ? elecTextScale : 1), lh = size * 1.32, pad = 1.2;
     const lines = elecWrap(text, w - 2 * pad, size, o.bold);
     const h = lines.length * lh + 2 * pad - (lh - size) + 0.6;
     if (o.fill !== false) doc.rect(x, top - h, w, h, { fill: o.fill || ELEC_CYAN, stroke: false });
@@ -1156,7 +1175,7 @@ function elecDraw(doc0, setup, lib, info, opts) {
   const bankOf = id => setup.banks.find(b => b.id === id);
   elecInlineView = ctx.view('inline', 'side') || null;
   elecPartLibrary = lib;
-  elecTextScale = ELEC_TEXT_SCALES.some(x => x[0] === +setup.textScale) ? +setup.textScale : 1.25;
+  elecTextScale = elecTextSizeOf(setup) * ELEC_PT / 2.2;
   let first = true;
   sheets.forEach(sh => {
     if (opts.only && sh.n !== opts.only) return;
@@ -1185,4 +1204,4 @@ async function elecPdf(setup, lib, info) {
   return doc.bytes();
 }
 
-if (typeof module !== 'undefined') module.exports = { ELEC_TEXT_SCALES, elecSheetKey, elecEditTarget, elecPathPolys, elecDraw, elecPdf, elecWrap, ELEC_CABLES };
+if (typeof module !== 'undefined') module.exports = { ELEC_FONT_SIZES, ELEC_PT, elecTextSizeOf, elecSheetKey, elecEditTarget, elecPathPolys, elecDraw, elecPdf, elecWrap, ELEC_CABLES };

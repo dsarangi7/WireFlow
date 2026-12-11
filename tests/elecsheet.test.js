@@ -6,7 +6,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const src = f => fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
 const L = new Function(src('pdf.js') + src('elec.js').replace(/if \(typeof module[^\n]*\n?/, '') + src('elecsheet.js').replace(/if \(typeof module[^\n]*\n?/, '') +
-  '\nreturn { pdfDoc, elecNewSetup, elecSheets, elecLinks, elecDraw, elecPdf, elecPathPolys, ELEC_OPTIONS, elecSheetKey, elecPartChoices, elecNewPart, elecAdded };')();
+  '\nreturn { pdfDoc, elecNewSetup, elecSheets, elecLinks, elecDraw, elecPdf, elecPathPolys, ELEC_OPTIONS, elecSheetKey, elecPartChoices, elecNewPart, elecAdded, elecTextSizeOf, ELEC_FONT_SIZES };')();
 const lib = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'elec', 'parts.json'), 'utf8'));
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
@@ -232,6 +232,15 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   calls.length = 0; rec.pages = 1;
   L.elecDraw(rec, s, lib, { title: 'x', projectNo: 'P1234' }, { only: 1 });
   ok(texts(1).includes('Project No: P1234') && !texts(1).some(t => /pin connector/i.test(t)), 'project number in the title block; no "19-pin connector" name');
+  /* any text's own font size (pt), and the sheets' text size in points (AYK 11 Dec 2026) */
+  const sized = [], recS = Object.assign({}, rec, { pages: 1, text(t, x, y, o) { sized.push([t, o && o.size]); return this; } });
+  const k1 = L.elecSheetKey(shs[0]);
+  s.edits = { [k1]: { font: { 'tag:Figure 1': 20 } } };
+  L.elecDraw(recS, s, lib, { title: 'x' }, { only: 1 });
+  const notesTag = sized.find(c => c[0] === 'Figure 1');
+  ok(notesTag && Math.abs(notesTag[1] - 20 * 25.4 / 72) < 1e-6, 'a text given 20 pt prints 20 pt high');
+  ok(L.elecTextSizeOf({ textScale: 1.25 }) === 8 && L.elecTextSizeOf({ textSize: 30 }) === 30 && L.elecTextSizeOf({}) === 8 && L.ELEC_FONT_SIZES[0] === 2 && L.ELEC_FONT_SIZES.slice(-1)[0] === 40, 'text sizes 2 to 40 pt; an older Large reads as 8 pt');
+  s.edits = {};
   ok(!texts(1).some(t => /^ {2}\S/.test(t)), 'wrapped note lines start where their paragraph starts');
   delete s.edits;
 

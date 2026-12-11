@@ -33,7 +33,7 @@ const PARTS = [
   { id: 'msm6', file: /^1-6 .*.dxf$/i, label: 'MSM, 6 SSCs', sscs: 6, views: [{ id: 'back', label: 'MSM back (6 SSCs)' }] },
   { id: 'msm3', file: /^1-3 .*.dxf$/i, label: 'MSM, 3 SSCs', sscs: 3, views: [{ id: 'back', label: 'MSM back (3 SSCs)' }] },
   /* AYK A2008408 (27 Nov 2026) draws the SSC back only: the front is kept from the last build */
-  { id: 'ssc', file: /^A2008408 .*\.dxf$/i, label: 'SSC', keep: ['front'], views: [{ id: 'back', label: 'SSC back' }] },
+  { id: 'ssc', file: /A2008408 .*\.dxf$/i, label: 'SSC', keep: ['front'], views: [{ id: 'back', label: 'SSC back' }] },
   /* AYK A2043601 (27 Nov 2026): the 2-connector junction box front, one view */
   { id: 'jb2', file: /^A2043601 .*\.dxf$/i, label: 'Junction box, 2 connectors', views: [{ id: 'front', label: 'Junction box front (2 connectors)' }] },
   { id: 'jb4', file: 'JUNCTION BOX4.dxf', label: 'Junction box, 4 connectors', views: [{ id: 'front', label: 'Junction box front (4 connectors)' }] },
@@ -166,6 +166,40 @@ for (const P of PARTS) {
   out.parts.push(part);
   console.log(file, part.views.map(v => `${v.label} ${v.w} x ${v.h}, ${v.circles.length} circles, ${(v.d.length / 1024).toFixed(0)} kB`).join(' | '));
 }
+/* The SSC front without the dust caps that hang on lanyards below its connector panel (AYK
+   11 Dec 2026): everything wholly below the panel's bottom edge (the lowest line spanning most
+   of the drawing) is dropped, and the view is moved up to start at 0 again. Running it again
+   changes nothing. */
+function dropHangingCaps(v) {
+  const polys = v.d.split('M').filter(Boolean).map(s => ({ s: s, n: s.replace(/[LZ]/g, ' ').trim().split(/\s+/).map(Number) }));
+  let edge = Infinity;
+  for (const { n } of polys) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < n.length; i += 2) { x0 = Math.min(x0, n[i]); x1 = Math.max(x1, n[i]); y0 = Math.min(y0, n[i + 1]); y1 = Math.max(y1, n[i + 1]); }
+    if (x1 - x0 > v.w * 0.8 && y1 - y0 < 0.5) edge = Math.min(edge, y0);
+  }
+  if (!isFinite(edge)) throw new Error('SSC front: its panel bottom edge was not found. Check the drawing.');
+  /* kept: a line that rises above the edge, or one lying on it; dropped: one wholly below it, or
+     one that hangs from it (a cap's lanyard ends on the edge) */
+  const keep = polys.filter(({ n }) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 1; i < n.length; i += 2) { lo = Math.min(lo, n[i]); hi = Math.max(hi, n[i]); }
+    return hi > edge + 0.15 || lo >= edge - 0.05;
+  });
+  const circles = v.circles.filter(c => c[1] + c[2] >= edge - 0.05);
+  let lo = Math.min(...circles.map(c => c[1] - c[2]));
+  for (const { n } of keep) for (let i = 1; i < n.length; i += 2) lo = Math.min(lo, n[i]);
+  const dropped = polys.length - keep.length + v.circles.length - circles.length;
+  if (lo > 1e-6) {
+    const sh = y => r1(y - lo);
+    v.d = keep.map(({ s }) => 'M' + s.replace(/(-?[\d.]+) (-?[\d.]+)/g, (m, x, y) => x + ' ' + sh(+y))).join('');
+    v.circles = circles.map(c => [c[0], sh(c[1]), c[2]]);
+    v.h = r1(v.h - lo); v.at = [v.at[0], r1(v.at[1] + lo)];
+  } else { v.d = keep.map(({ s }) => 'M' + s).join(''); v.circles = circles; }
+  if (dropped) console.log(`  SSC front: ${dropped} lines and circles of the hanging dust caps left out`);
+}
+for (const p of out.parts) if (p.id === 'ssc') for (const v of p.views) if (v.id === 'front') dropHangingCaps(v);
+
 /* ---------- ports ----------
  * Connectors are found from their rings (circles of one size repeated across the panel)
  * and named. `sure` is true when the name follows from something certain (the connector

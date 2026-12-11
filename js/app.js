@@ -1201,8 +1201,8 @@ async function renderElecSheetsPage(id) {
           </section>
           <section>
             <h3>Text size</h3>
-            <label class="sh-field"><span>Notes, legend and labels</span><select id="ed-textsize">${ELEC_TEXT_SCALES.map(([v, t]) => `<option value="${v}" ${(+setup.textScale || 1.25) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-            <p class="muted small">On every sheet. Larger text makes the note boxes taller: drag a box if it now covers something.</p>
+            <label class="sh-field"><span>Notes, legend and labels (pt)</span><select id="ed-textsize">${ELEC_FONT_SIZES.map(v => `<option value="${v}" ${elecTextSizeOf(setup) === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+            <p class="muted small">On every sheet. Larger text makes the note boxes taller: drag a box if it now covers something. To size one text only, click it and set its font size.</p>
           </section>
           <section>
             <h3>Title block</h3>
@@ -1304,10 +1304,20 @@ async function renderElecSheetsPage(id) {
       const gs = groupsNow(), grouped = gs.some(g => g.length === selIds.length && g.every(x => selIds.includes(x)));
       box.innerHTML = `<p class="small"><b>${selIds.length} items selected</b>${grouped ? ' <span class="muted">(a group)</span>' : ''}</p>
         <p class="muted small">Drag one to move them all. Modify at the top turns, mirrors or scales your own shapes.</p>
+        <div class="ed-shape"><label>Font size (pt)<select id="ed-mfont"><option value="">—</option><option value="0">As drawn</option>${ELEC_FONT_SIZES.map(v => `<option value="${v}">${v}</option>`).join('')}</select></label></div>
         <div class="ed-sel-btns"><button class="btn btn-ghost btn-sm" id="ed-mcopy">Copy</button>
         ${grouped ? '<button class="btn btn-ghost btn-sm" id="ed-ungroup">Ungroup</button>' : '<button class="btn btn-ghost btn-sm" id="ed-group">Group</button>'}
         <button class="btn btn-ghost btn-sm" id="ed-del">Delete</button></div>`;
       $('ed-mcopy').onclick = () => tools.copySel();
+      $('ed-mfont').onchange = () => {
+        const raw = $('ed-mfont').value; if (raw === '') return;
+        const v = +raw; remember();
+        for (const id of selIds) {
+          if (!document.querySelector(`#sh-g g.el-item[data-id="${cssId(id)}"] text`) || /^part:/.test(id)) continue;
+          if (!v) { const f = ed(false).font; if (f) delete f[id]; } else edPart('font')[id] = v;
+        }
+        tidy(); save(); render(); showSel();
+      };
       if ($('ed-group')) $('ed-group').onclick = () => tools.group();
       if ($('ed-ungroup')) $('ed-ungroup').onclick = () => tools.ungroup();
       $('ed-del').onclick = del;
@@ -1328,7 +1338,11 @@ async function renderElecSheetsPage(id) {
     /* a drawn part (MSM, ACDP, SSC, junction box): dragged into place, sized here (AYK review, 11 Dec 2026) */
     const partD = !a && /^part:/.test(sel.id), pSize = Math.round(((e.size && e.size[sel.id]) || 1) * 100);
     const wordy = (a && !shape && !partA && (a.kind !== 'clone' || !!String(text || '').trim())) || noteId || ['tag', 'box', 'label'].includes(sel.kind);
-    const moved = (e.move && e.move[sel.id]) || (e.path && e.path[sel.id]) || (e.size && e.size[sel.id]) || (e.text && Object.prototype.hasOwnProperty.call(e.text, sel.id));
+    const moved = (e.move && e.move[sel.id]) || (e.path && e.path[sel.id]) || (e.size && e.size[sel.id]) || (e.font && e.font[sel.id]) || (e.text && Object.prototype.hasOwnProperty.call(e.text, sel.id));
+    /* any item with words: its own font size, 2 to 40 pt (AYK 11 Dec 2026); "As drawn" shows the size it has now */
+    const gEl = document.querySelector(`#sh-g g.el-item[data-id="${cssId(sel.id)}"] text`);
+    const fontOwn = +((e.font || {})[sel.id]) || 0, fontNow = gEl ? Math.round(+gEl.getAttribute('font-size') / ELEC_PT) : 0;
+    const fonty = !!gEl && !shape && !partA && !partD && sel.kind !== 'lead';
     box.innerHTML = `<p class="small"><b>${esc(KIND[sel.kind] || sel.kind)}</b>${noteId ? ' <span class="muted">(changes this note on every sheet)</span>' : ''}</p>
       ${shape ? `<div class="ed-shape">
         <label>Style<select id="ed-style">${STYLES.map(([v, l]) => `<option value="${v}" ${(a.style || 'dashed') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1340,6 +1354,7 @@ async function renderElecSheetsPage(id) {
         <p class="muted small">Drag it into place. The height follows the drawing.</p>` : ''}
       ${partD ? `<div class="ed-shape"><label>Size (%)<input id="ed-psize" type="number" min="50" max="200" step="5" value="${pSize}"></label></div>
         <p class="muted small">Drag it into place; its leads, tag and notes follow it.</p>` : ''}
+      ${fonty ? `<div class="ed-shape"><label>Font size (pt)<select id="ed-font"><option value="">As drawn${fontOwn ? '' : fontNow ? ' (' + fontNow + ')' : ''}</option>${ELEC_FONT_SIZES.map(v => `<option value="${v}" ${fontOwn === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>` : ''}
       ${wordy ? `<textarea id="ed-text" rows="${Math.min(12, Math.max(2, Math.ceil(String(text || '').length / 48)))}">${esc(text || '')}</textarea>` : ''}
       <div class="ed-sel-btns">
         ${sel.kind !== 'lead' ? '<button class="btn btn-ghost btn-sm" id="ed-scopy" title="A copy, 5 mm down and right, to drag into place">Copy</button>' : ''}
@@ -1365,6 +1380,12 @@ async function renderElecSheetsPage(id) {
         $('ed-h').onchange = upd(() => { const v = +$('ed-h').value; if (v >= 2) { a.y = r2(a.y + a.h - v); a.h = r2(v); } });
       }
     }
+    if (fonty) $('ed-font').onchange = () => {
+      const v = +$('ed-font').value;
+      remember();
+      if (!v) { const f = ed(false).font; if (f) delete f[sel.id]; } else edPart('font')[sel.id] = v;
+      tidy(); save(); render(); showSel();
+    };
     if (partD) $('ed-psize').onchange = () => {
       const v = Math.max(50, Math.min(200, +$('ed-psize').value || 100)) / 100;
       remember();
@@ -1380,7 +1401,7 @@ async function renderElecSheetsPage(id) {
     if ($('ed-back')) $('ed-back').onclick = () => {
       remember();
       const x = ed(false);
-      for (const k of ['move', 'path', 'text', 'size']) if (x[k]) delete x[k][sel.id];
+      for (const k of ['move', 'path', 'text', 'size', 'font']) if (x[k]) delete x[k][sel.id];
       tidy(); save(); render(); showSel();
     };
     if ($('ed-ayk')) $('ed-ayk').onclick = () => { remember(); delete setup.notes[noteId]; save(); render(); showSel(); };
@@ -1465,7 +1486,7 @@ async function renderElecSheetsPage(id) {
   /* ---- sheets ---- */
   const go = n => { if (n < 1 || n > sheets.length || n === cur) return; cur = n; sel = null; showSel(); render(); history.length = history.length; };
   $('ed-sheet').onchange = e => go(+e.target.value);
-  $('ed-textsize').onchange = e => { setup.textScale = +e.target.value; save(); render(); say('Text size changed on every sheet.'); };
+  $('ed-textsize').onchange = e => { setup.textSize = +e.target.value; delete setup.textScale; save(); render(); say('Text size changed on every sheet.'); };
   $('ed-prev').onclick = () => go(cur - 1);
   $('ed-next').onclick = () => go(cur + 1);
   $('ed-undo').onclick = undo;
