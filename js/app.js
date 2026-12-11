@@ -1126,6 +1126,8 @@ function elecSheetInfoOf(setup, folder) {
   const d = new Date();
   return Object.assign({}, i, {
     title: `${folder ? folder.number + ' ' : ''}Battery System Electrical Connection Diagram`,
+    /* the project number in the title block (AYK review, 11 Dec 2026): the folder's, unless typed */
+    projectNo: i.projectNo || (folder ? folder.number : ''),
     date: d.getFullYear() + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + String(d.getDate()).padStart(2, '0'),
   });
 }
@@ -1204,7 +1206,7 @@ async function renderElecSheetsPage(id) {
           </section>
           <section>
             <h3>Title block</h3>
-            ${field('docNumber', 'Document no.', 'DWG2527')}${field('rev', 'Rev', '0')}${field('drawnBy', 'Drawn by', 'Name')}
+            ${field('docNumber', 'Document no.', 'DWG2527')}${field('projectNo', 'Project no.', folder ? folder.number : 'Project number')}${field('rev', 'Rev', '0')}${field('drawnBy', 'Drawn by', 'Name')}
             ${field('checkedBy', 'Checked by', 'Name')}${field('state', 'State', 'Issued for Review')}${field('note', 'Note', 'Initial Released')}
           </section>
           <p class="small" id="sh-status" role="status"></p>
@@ -1280,7 +1282,7 @@ async function renderElecSheetsPage(id) {
   };
   const groupsNow = () => ed(false).groups || [];
   const newAddId = () => 'add:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const KIND = { 'added-pline': 'Polyline', 'added-circle': 'Circle', 'added-arc': 'Arc', 'added-dim': 'Dimension', 'added-leader': 'Leader', 'added-table': 'Table', 'added-clone': 'Copy', 'added-part': 'Part drawing', 'added-box': 'Your box', 'added-line': 'Your line', tag: 'Tag', note: 'AYK note', box: 'Label', end: 'Inline connector (lead end)', label: 'Lead label', lead: 'Lead', figure: 'Figure 1', legend: 'Cable legend', group: 'Inline connector', 'added-note': 'Your note', 'added-tag': 'Your tag', 'added-text': 'Your text' };
+  const KIND = { 'added-pline': 'Polyline', 'added-circle': 'Circle', 'added-arc': 'Arc', 'added-dim': 'Dimension', 'added-leader': 'Leader', 'added-table': 'Table', 'added-clone': 'Copy', 'added-part': 'Part drawing', 'added-box': 'Your box', 'added-line': 'Your line', tag: 'Tag', note: 'AYK note', box: 'Label', end: 'Inline connector (lead end)', label: 'Lead label', lead: 'Lead', figure: 'Figure 1', legend: 'Cable legend', group: 'Inline connector', part: 'Part drawing', frame: 'Frame (connector group)', 'added-note': 'Your note', 'added-tag': 'Your tag', 'added-text': 'Your text' };
   const added = id => (ed(false).add || []).find(a => a.id === id);
   const shiftAdded = (a, dx, dy) => { const b = cadXform(a, cadT.move(dx, dy)); for (const k of Object.keys(a)) delete a[k]; Object.assign(a, b); };
   const r2 = v => Math.round(v * 100) / 100;
@@ -1323,8 +1325,10 @@ async function renderElecSheetsPage(id) {
     const noteId = /^note:/.test(sel.id) ? sel.id.slice(5) : null;
     const text = a ? (a.kind === 'clone' ? (a.text != null ? a.text : sel.text) : a.text) : noteId ? elecNote(setup, noteId) : sel.text;
     const shape = a && (a.kind === 'box' || a.kind === 'line'), partA = a && a.kind === 'part';
+    /* a drawn part (MSM, ACDP, SSC, junction box): dragged into place, sized here (AYK review, 11 Dec 2026) */
+    const partD = !a && /^part:/.test(sel.id), pSize = Math.round(((e.size && e.size[sel.id]) || 1) * 100);
     const wordy = (a && !shape && !partA && (a.kind !== 'clone' || !!String(text || '').trim())) || noteId || ['tag', 'box', 'label'].includes(sel.kind);
-    const moved = (e.move && e.move[sel.id]) || (e.path && e.path[sel.id]) || (e.text && Object.prototype.hasOwnProperty.call(e.text, sel.id));
+    const moved = (e.move && e.move[sel.id]) || (e.path && e.path[sel.id]) || (e.size && e.size[sel.id]) || (e.text && Object.prototype.hasOwnProperty.call(e.text, sel.id));
     box.innerHTML = `<p class="small"><b>${esc(KIND[sel.kind] || sel.kind)}</b>${noteId ? ' <span class="muted">(changes this note on every sheet)</span>' : ''}</p>
       ${shape ? `<div class="ed-shape">
         <label>Style<select id="ed-style">${STYLES.map(([v, l]) => `<option value="${v}" ${(a.style || 'dashed') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1334,6 +1338,8 @@ async function renderElecSheetsPage(id) {
       ${partA ? `<div class="ed-shape"><label>Width (mm)<input id="ed-pw" type="number" min="2" max="400" step="0.5" value="${a.w}"></label>
         <label class="cad-wire-show"><input type="checkbox" id="ed-pnames" ${a.names !== false ? 'checked' : ''}> Port names</label></div>
         <p class="muted small">Drag it into place. The height follows the drawing.</p>` : ''}
+      ${partD ? `<div class="ed-shape"><label>Size (%)<input id="ed-psize" type="number" min="50" max="200" step="5" value="${pSize}"></label></div>
+        <p class="muted small">Drag it into place; its leads, tag and notes follow it.</p>` : ''}
       ${wordy ? `<textarea id="ed-text" rows="${Math.min(12, Math.max(2, Math.ceil(String(text || '').length / 48)))}">${esc(text || '')}</textarea>` : ''}
       <div class="ed-sel-btns">
         ${sel.kind !== 'lead' ? '<button class="btn btn-ghost btn-sm" id="ed-scopy" title="A copy, 5 mm down and right, to drag into place">Copy</button>' : ''}
@@ -1359,6 +1365,12 @@ async function renderElecSheetsPage(id) {
         $('ed-h').onchange = upd(() => { const v = +$('ed-h').value; if (v >= 2) { a.y = r2(a.y + a.h - v); a.h = r2(v); } });
       }
     }
+    if (partD) $('ed-psize').onchange = () => {
+      const v = Math.max(50, Math.min(200, +$('ed-psize').value || 100)) / 100;
+      remember();
+      if (Math.abs(v - 1) < 1e-6) { const z = ed(false).size; if (z) delete z[sel.id]; } else edPart('size')[sel.id] = v;
+      tidy(); save(); render(); showSel();
+    };
     if (partA) {
       $('ed-pw').onchange = () => { const v = +$('ed-pw').value; if (!(v >= 2)) return; remember(); const k = v / a.w; a.w = r2(v); a.h = r2(a.h * k); save(); render(); };
       $('ed-pnames').onchange = e => { remember(); a.names = e.target.checked; save(); render(); };
@@ -1368,7 +1380,7 @@ async function renderElecSheetsPage(id) {
     if ($('ed-back')) $('ed-back').onclick = () => {
       remember();
       const x = ed(false);
-      for (const k of ['move', 'path', 'text']) if (x[k]) delete x[k][sel.id];
+      for (const k of ['move', 'path', 'text', 'size']) if (x[k]) delete x[k][sel.id];
       tidy(); save(); render(); showSel();
     };
     if ($('ed-ayk')) $('ed-ayk').onclick = () => { remember(); delete setup.notes[noteId]; save(); render(); showSel(); };
@@ -1907,6 +1919,7 @@ async function renderElecPage(id) {
         <div class="el-export">
           <div class="el-export-fields">
             <label>Document no.<input data-sf="docNumber" value="${esc(sheetInfo().docNumber)}" placeholder="DWG2527"></label>
+            <label>Project no.<input data-sf="projectNo" value="${esc(setup.sheetInfo && setup.sheetInfo.projectNo || '')}" placeholder="${esc(folder ? folder.number : 'Project number')}"></label>
             <label>Rev<input data-sf="rev" value="${esc(sheetInfo().rev)}" placeholder="0"></label>
             <label>Drawn by<input data-sf="drawnBy" value="${esc(sheetInfo().drawnBy)}" placeholder="Name"></label>
             <label>Checked by<input data-sf="checkedBy" value="${esc(sheetInfo().checkedBy)}" placeholder="Name"></label>

@@ -54,7 +54,7 @@ function elecPlugName(e) {
   return { comm: ['SSC', 'Com.P'], estop: ['Estop'], valve: ['Master', 'Valve'], 'dry-contact': ['Dry', 'Contact'], 'remote-estop': ['Remote', 'Estop'] }[c] || [];
 }
 /* every inline connector on the sheets is one size, drawn from AYK's P1562 (11.18 x 34.56) */
-const ELEC_PLUG = { w: 6.5, h: 17.5 };   /* larger than P1562's scale (AYK 27 Nov 2026), a bit larger again so the PDF reads clearly (AYK 1 Dec 2026) */
+const ELEC_PLUG = { w: 7.5, h: 20 };   /* larger than P1562's scale (AYK 27 Nov 2026), larger again so the PDF reads clearly (AYK 1 and 11 Dec 2026) */
 /* every part's name tag is one size, centred on its part */
 const ELEC_TAG_SIZE = 3.4;
 /* a name entered as a bare number reads with its kind on the sheet: "1" -> "ACDP1", "Rack 1" */
@@ -97,7 +97,7 @@ function elecItem(doc, id, kind, text, draw, same) {
 /** Wraps a drawing target (pdfDoc, or the editor's SVG target) with one sheet's edits. */
 function elecEditTarget(inner, ed, interactive) {
   ed = ed || {};
-  const mv = ed.move || {}, hide = ed.hide || {}, path = ed.path || {}, txt = ed.text || {};
+  const mv = ed.move || {}, hide = ed.hide || {}, path = ed.path || {}, txt = ed.text || {}, size = ed.size || {};
   const seen = {}, stack = [];
   /* copies of drawn items: { id, kind: 'clone', of: the item's id, dx, dy, text? } */
   const clones = {};
@@ -112,7 +112,9 @@ function elecEditTarget(inner, ed, interactive) {
       api.lastId = id;
       const open = interactive && inner.group && !hidden && !hide[id];
       stack.push([dx, dy, hidden, open]);
-      const o = mv[id];
+      /* a part drawing takes its move (and size) into the box it is drawn in (elecPart), so the
+         leads and tags placed from its ports follow it */
+      const o = kind === 'part' ? null : mv[id];
       if (o) { dx += o[0]; dy += o[1]; }
       if (hide[id]) hidden++;
       const shown = Object.prototype.hasOwnProperty.call(txt, id) ? txt[id] : text;
@@ -121,6 +123,8 @@ function elecEditTarget(inner, ed, interactive) {
     },
     end() { const s = stack.pop(); if (s[3]) inner.group(false); dx = s[0]; dy = s[1]; hidden = s[2]; },
     clonesOf(id) { return clones[id] || []; },
+    placedOf(id) { return mv[id] || null; },
+    sizeOf(id) { return +size[id] > 0 ? +size[id] : 1; },
     beginClone(c, text) {
       api.lastId = c.id;
       const open = interactive && inner.group && !hidden && !hide[c.id];
@@ -259,7 +263,8 @@ function elecDrawPart(doc, view, box, o) {
     list.push(q);
     if (!ports[p.name]) ports[p.name] = q;      /* a junction box repeats Bus+ / Bus- */
   }
-  if (o.portNames !== false) for (const p of list) {
+  /* the big round 19-pin connector carries no name on the sheets (AYK review, 11 Dec 2026) */
+  if (o.portNames !== false) for (const p of list.filter(q => !/pin connector/i.test(q.name))) {
     /* above the connector's housing (its flange), not across it, on a white ground so lines
        of the part behind it (a jack's tail from the row above) never run through the words */
     const size = o.nameSize || 1.8, tw = pdfTextWidth(p.name, size, false);
@@ -267,6 +272,24 @@ function elecDrawPart(doc, view, box, o) {
     doc.text(p.name, p.x, p.top + 0.7, { size: size, align: 'center', color: p.unused ? '#94a3b8' : ELEC_INK });
   }
   return { ports: ports, list: list, box: [ox, oy, view.w * s, view.h * s], scale: s };
+}
+
+/** A part of the system (MSM, ACDP, SSC, junction box) drawn as an item the engineer can drag and
+    resize (AYK review, 11 Dec 2026): its move and size change the box it is drawn into, so
+    everything placed from its ports (leads, tags, leaders) follows it. */
+function elecPart(doc, id, view, box, o) {
+  const m = doc.placedOf ? doc.placedOf(id) : null, k = doc.sizeOf ? doc.sizeOf(id) : 1;
+  if (m || k !== 1) {
+    const cx = box[0] + box[2] / 2, cy = box[1] + box[3] / 2;
+    box = [cx - box[2] * k / 2 + (m ? m[0] : 0), cy - box[3] * k / 2 + (m ? m[1] : 0), box[2] * k, box[3] * k];
+    if (k !== 1) o = Object.assign({}, o, { nameSize: ((o && o.nameSize) || 1.8) * Math.min(1.6, Math.max(0.7, k)) });
+  }
+  return elecItem(doc, id, 'part', null, () => {
+    const d = elecDrawPart(doc, view, box, o);
+    /* on screen: the whole part can be grabbed, not only its lines */
+    if (typeof doc.svg === 'function') doc.rect(d.box[0], d.box[1], d.box[2], d.box[3], { fill: 'rgba(0,0,0,0)', stroke: false });
+    return d;
+  }, true);
 }
 
 /** Yellow name tag (bottom-left at x, y); returns its width. */
@@ -296,7 +319,8 @@ function elecPartTag(doc, text, box, below, avoidX) {
   return { x: x, y: y, w: w, h: h };
 }
 
-/** Text broken into lines that fit `width` mm (keeps the author's line breaks). */
+/** Text broken into lines that fit `width` mm (keeps the author's line breaks). A wrapped
+    line starts where its paragraph starts: no hanging indent (AYK review, 11 Dec 2026). */
 function elecWrap(text, width, size, bold) {
   const out = [];
   for (const para of String(text || '').split('\n')) {
@@ -306,7 +330,7 @@ function elecWrap(text, width, size, bold) {
     let line = indent;
     for (const w of words) {
       const next = line.trim() ? line + ' ' + w : indent + w;
-      if (line.trim() && pdfTextWidth(next, size, bold) > width) { out.push(line); line = indent + '  ' + w; }
+      if (line.trim() && pdfTextWidth(next, size, bold) > width) { out.push(line); line = indent + w; }
       else line = next;
     }
     out.push(line);
@@ -384,7 +408,7 @@ function elecPlug(doc, x, top, lines) {
   }
   (lines || []).forEach((t, i, all) => {
     /* the words grow with the connector (1.2 mm at the 5.2 mm wide P1562 size) */
-    const k = w / 5.2, size = 1.2 * k, y = top - h / 2 + (all.length - 1) * 0.85 * k - i * 1.7 * k - 0.45 * k;
+    const k = w / 5.2, size = 1.3 * k, y = top - h / 2 + (all.length - 1) * 0.85 * k - i * 1.7 * k - 0.45 * k;
     const tw = pdfTextWidth(t, size, true);
     doc.rect(x - tw / 2 - 0.3, y - 0.3, tw + 0.6, size + 0.5, { fill: '#ffffff', stroke: false });
     doc.text(t, x, y, { size: size, bold: true, align: 'center', color: ELEC_INK });
@@ -466,51 +490,60 @@ function elecFrame(doc, sheet, info) {
   doc.text(head, m + 5, h - m - 10, { size: 6, color: ELEC_INK });
   doc.rect(m + 5, h - m - 24, pdfTextWidth('For Review', 7) + 6, 11, { color: '#cbd5e1', w: 0.3 });
   doc.text('For Review', m + 8, h - m - 21.4, { size: 7, color: ELEC_INK });
-  doc.text(sheet.title, m + 5, h - m - 29, { size: 2.2, color: '#475569' });
-  /* title block: confidential legend | revision table | company, title, doc no, sheet */
+  doc.text(sheet.title, m + 5, h - m - 29.5, { size: 2.8, color: '#334155' });
+  /* title block: confidential legend | revision table | company, title, doc no + project no, sheet.
+     Larger words than DWG2527, each fitted to its cell (AYK review, 11 Dec 2026) */
   const t = ELEC_TB, legendW = 58, tableW = 90, right = t.x + legendW + tableW;
+  const fit = (s, size, room, bold) => Math.min(size, size * room / Math.max(0.1, pdfTextWidth(String(s), size, bold)));
   doc.rect(t.x, t.y, t.w, t.h, { color: ELEC_INK, w: 0.35 });
   doc.line(t.x + legendW, t.y, t.x + legendW, t.y + t.h, { color: ELEC_INK, w: 0.25 });
   doc.line(right, t.y, right, t.y + t.h, { color: ELEC_INK, w: 0.25 });
-  doc.text('Confidential Legend', t.x + legendW / 2, t.y + t.h - 3, { size: 1.5, align: 'center' });
-  doc.text('Important Notice: Read first', t.x + legendW / 2, t.y + t.h - 5.2, { size: 1.5, align: 'center' });
+  doc.text('Confidential Legend', t.x + legendW / 2, t.y + t.h - 3.2, { size: 2.1, bold: true, align: 'center' });
+  doc.text('Important Notice: Read first', t.x + legendW / 2, t.y + t.h - 6, { size: 1.9, align: 'center' });
   const legal = 'This document is part of information made available to recipients under obligations of confidentiality on Proprietary Property owned by Shenzhen Anyikong Power Technology Co., Ltd. (AYK), and all ownership, patent, design, manufacturing, reproduction, use and sole rights regarding the same are expressly retained by AYK. This document contains AYK\'s confidential information and is submitted by AYK under a confidential relationship for an agreed purpose, and by accepting or reviewing the document, the recipient agrees to maintain this document in strict confidence, not to supply or disclose this document or any information contained therein to any employee of recipient who is not authorised by AYK, and not otherwise use, disclose, or reproduce this document without AYK\'s written authorisation. This document and all copies shall be returned to AYK on request.';
-  elecWrap(legal, legendW - 3, 1.15).forEach((l, i) => doc.text(l, t.x + legendW / 2, t.y + t.h - 8.4 - i * 1.5, { size: 1.15, align: 'center', color: '#334155' }));
+  /* the legal text as large as fits under the two headings */
+  let ls = 1.7, lines = elecWrap(legal, legendW - 3, ls);
+  while (ls > 1.1 && lines.length * ls * 1.22 > t.h - 9.4) { ls -= 0.05; lines = elecWrap(legal, legendW - 3, ls); }
+  lines.forEach((l, i) => doc.text(l, t.x + legendW / 2, t.y + t.h - 9.4 - i * ls * 1.22, { size: ls, align: 'center', color: '#334155' }));
   /* revision table: 6 columns, header and first row, empty rows under it */
   const cols = ['REV', 'DRAWN', 'CHECKED', 'DATE', 'STATE', 'NOTE'], cw = [9, 13, 15, 15, 19, 19];
   const vals = [info.rev || '0', info.drawnBy || '', info.checkedBy || '', info.date || '', info.state || 'Issued for Review', info.note || 'Initial Released'];
   const rowH = 5.25;
   let x = t.x + legendW;
   cols.forEach((c, i) => {
-    doc.text(c, x + cw[i] / 2, t.y + t.h - 3.6, { size: 1.6, align: 'center' });
-    doc.text(vals[i], x + cw[i] / 2, t.y + t.h - 3.6 - rowH, { size: vals[i].length > 14 ? 1.3 : 1.6, align: 'center' });
+    doc.text(c, x + cw[i] / 2, t.y + t.h - 3.9, { size: fit(c, 2.2, cw[i] - 1.2, true), bold: true, align: 'center' });
+    doc.text(vals[i], x + cw[i] / 2, t.y + t.h - 3.9 - rowH, { size: fit(vals[i], 2.2, cw[i] - 1.2), align: 'center' });
     x += cw[i];
     if (i < cols.length - 1) doc.line(x, t.y, x, t.y + t.h, { color: ELEC_INK, w: 0.15 });
   });
   for (let k = 1; k * rowH < t.h; k++) doc.line(t.x + legendW, t.y + t.h - k * rowH, right, t.y + t.h - k * rowH, { color: ELEC_INK, w: 0.15 });
-  /* right: company, title, doc no + rev, size + sheet + rev */
-  const rw = t.x + t.w - right;
+  /* right: company, title, doc no + project no + rev, size + sheet + rev */
+  const rw = t.x + t.w - right, pjX = right + 31;
   doc.line(right, t.y + 30, t.x + t.w, t.y + 30, { color: ELEC_INK, w: 0.2 });
   doc.line(right, t.y + 12, t.x + t.w, t.y + 12, { color: ELEC_INK, w: 0.2 });
   doc.line(right, t.y + 6, t.x + t.w, t.y + 6, { color: ELEC_INK, w: 0.2 });
   doc.line(t.x + t.w - 9, t.y, t.x + t.w - 9, t.y + 12, { color: ELEC_INK, w: 0.2 });
   doc.line(right + 22, t.y, right + 22, t.y + 6, { color: ELEC_INK, w: 0.2 });
+  doc.line(pjX, t.y + 6, pjX, t.y + 12, { color: ELEC_INK, w: 0.2 });
   /* company cell: AYK logo at the left, the name beside it */
-  let nameX = right + rw / 2;
+  let nameX = right + rw / 2, nameRoom = rw - 3;
   if (info.logo) {
     const lh = 9.6, lw = lh * info.logo.w / info.logo.h;
     doc.image(typeof doc.svg === 'function' ? info.logo.src : info.logo.bytes, info.logo.w, info.logo.h, right + 2.5, t.y + 31.2, lw, lh);
-    nameX = right + 2.5 + lw + (rw - 2.5 - lw) / 2;
+    nameX = right + 2.5 + lw + (rw - 2.5 - lw) / 2; nameRoom = rw - 4 - lw;
   }
-  doc.text('Shenzhen Anyikong Power', nameX, t.y + 37.2, { size: 2, align: 'center' });
-  doc.text('Technology Co., Ltd.', nameX, t.y + 34.4, { size: 2, align: 'center' });
-  doc.text('TITLE', right + 1.5, t.y + 27, { size: 1.8 });
-  elecWrap(info.title || '', rw - 6, 2.2).slice(0, 3).forEach((l, i) => doc.text(l, right + rw / 2, t.y + 22.8 - i * 2.9, { size: 2.2, align: 'center' }));
-  doc.text('Doc No: ' + (info.docNumber || '-'), right + 1.5, t.y + 8, { size: 2 });
-  doc.text('Rev', t.x + t.w - 4.5, t.y + 8, { size: 1.8, align: 'center' });
-  doc.text('SIZE    A3', right + 1.5, t.y + 2, { size: 1.8 });
-  doc.text(`Sheet ${sheet.n} of ${sheet.of}`, right + 22 + (rw - 31) / 2, t.y + 2, { size: 2, bold: true, align: 'center' });
-  doc.text(info.rev || '0', t.x + t.w - 4.5, t.y + 2, { size: 2, align: 'center' });
+  const cs = Math.min(fit('Shenzhen Anyikong Power', 2.7, nameRoom), 2.7);
+  doc.text('Shenzhen Anyikong Power', nameX, t.y + 37.4, { size: cs, align: 'center' });
+  doc.text('Technology Co., Ltd.', nameX, t.y + 33.9, { size: cs, align: 'center' });
+  doc.text('TITLE', right + 1.5, t.y + 26.8, { size: 2.2, bold: true });
+  elecWrap(info.title || '', rw - 6, 3).slice(0, 3).forEach((l, i) => doc.text(l, right + rw / 2, t.y + 21.6 - i * 3.9, { size: 3, align: 'center' }));
+  const docNo = 'Doc No: ' + (info.docNumber || '-'), pj = 'Project No: ' + (info.projectNo || '-');
+  doc.text(docNo, right + 1.2, t.y + 8, { size: fit(docNo, 2.5, pjX - right - 2) });
+  doc.text(pj, pjX + 1.2, t.y + 8, { size: fit(pj, 2.5, t.x + t.w - 9 - pjX - 2) });
+  doc.text('Rev', t.x + t.w - 4.5, t.y + 8, { size: 2.2, align: 'center' });
+  doc.text('SIZE    A3', right + 1.5, t.y + 1.9, { size: 2.3 });
+  doc.text(`Sheet ${sheet.n} of ${sheet.of}`, right + 22 + (rw - 31) / 2, t.y + 1.9, { size: 2.6, bold: true, align: 'center' });
+  doc.text(info.rev || '0', t.x + t.w - 4.5, t.y + 1.9, { size: 2.6, align: 'center' });
 }
 
 /** Which sheet a part instance is drawn on (the first ACDP is on its bank's MSM sheet). */
@@ -551,7 +584,7 @@ const elecDashOf = () => null;   /* AYK side: always solid */
 /** Leads straight down from each port to a connector and its label at endY. */
 function elecDropLeads(doc, ends, endY) {
   for (const e of ends) {
-    e.endY = endY;
+    e.endX = e.x; e.endY = endY;
     doc.poly([e.x, e.y - e.r, e.x, endY], { color: e.color, w: 0.35, dash: elecDashOf(e), id: 'lead:' + e.text, end: 'end:' + e.text });
     elecEnd(doc, e.x, endY, e.color, e.text, e);
   }
@@ -568,6 +601,42 @@ function elecRows(ends) {
   return rows;
 }
 
+/* ---------- frames round groups of inline connectors (AYK review, 11 Dec 2026) ----------
+ * Connectors side by side at the end of their leads get one frame, in their cable's colour
+ * (power P and B: red; mixed cables: slate), as AYK's frame round the AC power connectors; a
+ * callout then points at the frame with one line instead of a line to every connector. */
+const elecFamily = c => /^(power|ac-in)-/.test(c || '') ? 'power' : c || '';
+const elecFamilyColor = f => f === 'power' ? '#e11d1d' : (ELEC_CABLES[f] || {}).color || '#334155';
+/** The rectangle of one inline connector at a lead's end. */
+const elecPlugRect = e => ({ x: e.endX - ELEC_PLUG.w / 2, y: e.endY - ELEC_PLUG.h, w: ELEC_PLUG.w, h: ELEC_PLUG.h });
+/** Frames the groups of connectors (lead ends with endX / endY); returns the leader targets:
+    a frame per group of two or more, the connector itself for one on its own. */
+function elecPlugFrames(doc, ends, idBase) {
+  const list = ends.filter(e => e.endX != null).sort((a, b) => a.endX - b.endX);
+  const groups = [];
+  for (const e of list) {
+    const g = groups[groups.length - 1], last = g && g[g.length - 1];
+    if (last && e.endX - last.endX <= ELEC_PLUG.w * 3 && Math.abs(e.endY - last.endY) < 0.5) g.push(e); else groups.push([e]);
+  }
+  return groups.map((g, i) => {
+    if (g.length < 2) return elecPlugRect(g[0]);
+    const fams = new Set(g.map(e => elecFamily(e.cable)));
+    const x0 = g[0].endX - ELEC_PLUG.w / 2 - 2.2, x1 = g[g.length - 1].endX + ELEC_PLUG.w / 2 + 2.2;
+    const r = { x: x0, y: g[0].endY - ELEC_PLUG.h - 1.6, w: x1 - x0, h: ELEC_PLUG.h + 3.2 };
+    const id = 'frame:' + idBase + (groups.length > 1 ? ' ' + (i + 1) : '');
+    const color = fams.size === 1 ? elecFamilyColor([...fams][0]) : '#334155';
+    elecItem(doc, id, 'frame', null, () => doc.rect(r.x, r.y, r.w, r.h, { color: color, w: 0.4 }));
+    const o = doc.placedOf ? doc.placedOf(id) : null;   /* a moved frame: its leader follows */
+    return o ? { x: r.x + o[0], y: r.y + o[1], w: r.w, h: r.h } : r;
+  });
+}
+/** Leaders from a note box to each target rectangle: to the middle of its side facing the note,
+    so a leader never runs down among the arrows that hang under a row of connectors. */
+function elecLeadersTo(doc, box, rects, color) {
+  const cx = box.x + box.w / 2;
+  elecLeaders(doc, box, rects.map(r => [cx < r.x + r.w / 2 ? r.x : r.x + r.w, r.y + r.h / 2]), color);
+}
+
 /**
  * Nested routing, as DWG2527 draws it: each port steps to its own lane next to its row,
  * runs sideways out of the part to its own column, then down to the label line. The first
@@ -581,6 +650,7 @@ function elecNestedLeads(doc, ends, side, col0, step, endY, laneGap) {
       /* the lead that crosses over its row-mates runs on the lane farthest from the row */
       const lane = side === 'left' ? e.y - e.r - 1.4 - k * laneGap : e.y + e.r + 1.4 + (row.length - 1 - k) * laneGap;
       const col = side === 'left' ? col0 + i * step : col0 - i * step;
+      e.endX = col; e.endY = endY;
       doc.poly([e.x, side === 'left' ? e.y - e.r : e.y + e.r, e.x, lane, col, lane, col, endY], { color: e.color, w: 0.35, dash: elecDashOf(e), id: 'lead:' + e.text, end: 'end:' + e.text });
       elecEnd(doc, col, endY, e.color, e.text, e);
       i++;
@@ -603,7 +673,7 @@ function elecAcIn(doc, ends, boxTop, setup) {
   }
   const tagTop = boxTop - boxH - 15, mid = (x0 + x1) / 2;
   const tag = elecNoteBox(doc, '230VAC Control Power Inlet For Battery Servicing', mid - 17, tagTop, 34, { fill: ELEC_TAG, size: 2.3, align: 'center' });
-  return { box: [x0, boxTop - boxH, x1 - x0, boxH], tag: tag, plugs: ac.map(e => [e.x + ELEC_PLUG.w / 2, boxTop - 1.5 - ELEC_PLUG.h / 2]) };
+  return { box: [x0, boxTop - boxH, x1 - x0, boxH], rect: { x: x0, y: boxTop - boxH, w: x1 - x0, h: boxH }, tag: tag };
 }
 
 /** The panel callout: TN0089 note and the rack's signal inter-connection panel. */
@@ -613,8 +683,9 @@ function elecPanelNote(doc, setup, rack, x, top, w, plugs, size) {
   const b = n.trim() ? elecNoteBox(doc, n, x, top, w, { size: size, align: 'center', id: 'note:panel' }) : { x: x, y: top, w: w, h: 0 };
   const name = (rack ? elecNamed('Rack', rack) + ' ' : '') + 'Signal Inter Connection Panel';
   const t = elecNoteBox(doc, name, x, b.y, w, { fill: false, frame: '#cbd5e1', size: size, align: 'center', scale: true });
-  /* the callout points at each inline connector it is about (AYK feedback, 27 Nov 2026) */
-  if (plugs && plugs.length) elecLeaders(doc, n.trim() ? b : t, plugs.map(e => [e.x + (e.x < x ? ELEC_PLUG.w / 2 : -ELEC_PLUG.w / 2), e.endY - ELEC_PLUG.h / 2]));
+  /* the callout points at the inline connectors it is about (AYK feedback, 27 Nov 2026): one line
+     to each frame round a group of them (AYK review, 11 Dec 2026) */
+  if (plugs && plugs.length) elecLeadersTo(doc, n.trim() ? b : t, plugs);
   return { x: x, y: t.y, w: w, h: top - t.y };
 }
 
@@ -625,7 +696,7 @@ function elecNotesMsm(doc, setup, view) {
   /* the project's MSM: the first bank's model */
   const msm = view(elecMsmDrawing(setup.banks[0]), 'back') || view('msm', 'back');
   if (!msm) return;
-  const d = elecDrawPart(doc, msm, [120, 62, 150, 106], { nameSize: 2 });
+  const d = elecPart(doc, 'part:msm', msm, [120, 62, 150, 106], { nameSize: 2 });
   elecPartTag(doc, 'MSM Back', d.box);
   const P = n => d.ports[n];
   const note = (id, x, top, w, size) => { const t = elecNote(setup, id); return t.trim() ? elecNoteBox(doc, t, x, top, w, { size: size || 2.2, id: 'note:' + id }) : null; };
@@ -724,17 +795,20 @@ function elecNotesInline(doc, setup, inline) {
         doc.line(cx - 5, y0 + h / 2, cx + 5, y0 + h / 2, { color: '#94a3b8', w: 0.2 });
       }
       /* on the drawn connector: two lines between the upper nut and the middle band, the third (B/P) below it */
-      [p[0], p[1], p[2]].filter(Boolean).forEach((t, i) => doc.text(t, cx, inline ? y0 + [21.2, 18.7, 13.8][i] : y0 + h - 9 - i * 3.6, { size: inline ? 1.8 : 2, align: 'center', bold: true }));
+      /* larger words (AYK review, 11 Dec 2026) */
+      [p[0], p[1], p[2]].filter(Boolean).forEach((t, i) => doc.text(t, cx, inline ? y0 + [21.5, 18.6, 13.4][i] : y0 + h - 9 - i * 3.6, { size: Math.min(2.3, 2.3 * 10.6 / Math.max(0.1, pdfTextWidth(t, 2.3, true))), align: 'center', bold: true }));
       doc.line(cx, y0 + h, cx, y0 + h + 30, { color: col, w: 0.4 });
       doc.line(cx, y0, cx, y0 - 30, { color: col, w: 0.4, dash: ELEC_CUST });   /* the customer's cable */
     });
-    const tag = elecNoteBox(doc, g.tag, x + w / 2 - 12, gi % 2 ? y0 - 37 : y0 + h + 58, 24, { fill: ELEC_TAG, size: 1.8, align: 'center' });
+    const tag = elecNoteBox(doc, g.tag, x + w / 2 - 15, gi % 2 ? y0 - 37 : y0 + h + 60, 30, { fill: ELEC_TAG, size: 2.4, align: 'center' });
     /* the tag points at its connector box (AYK feedback, 27 Nov 2026), beside the cable lines */
     elecLeader(doc, tag, g.plugs.length > 1 ? x + w / 2 : x + w - 3, gi % 2 ? y0 : y0 + h, '#64748b');
     x += w + gap;
   }));
-  doc.text('Rack side (AYK harness)', x0, y0 + h + 33, { size: elecTS(2), color: '#475569' });
-  doc.text('Customer side (customer makes this cable)', x0, y0 - 34 - elecTS(2) + 2, { size: elecTS(2), color: '#475569' });
+  /* the two side labels can be moved like any other label (AYK review, 11 Dec 2026) */
+  const side = elecTS(2.4);
+  elecItem(doc, 'text:rackSide', 'box', 'Rack side (AYK harness)', t => doc.text(t, x0, y0 + h + 33, { size: side, color: '#475569' }));
+  elecItem(doc, 'text:customerSide', 'box', 'Customer side (customer makes this cable)', t => doc.text(t, x0, y0 - 34 - side + 2, { size: side, color: '#475569' }));
   /* the wiring instructions (editable), bottom left */
   const t = elecNote(setup, 'inline');
   if (t.trim()) elecNoteBox(doc, t, 15, 92, 178, { size: 1.75, fill: false, frame: '#22d3ee', id: 'note:inline', sample: elecNoteSample });
@@ -743,7 +817,7 @@ function elecNotesInline(doc, setup, inline) {
 /** Bank: the MSM back (top) and the bank's first ACDP (bottom left), routed as DWG2527. */
 function elecMsmSheet(doc, setup, b, sh, ctx) {
   const v = ctx.view(elecMsmDrawing(b), 'back');
-  const d = elecDrawPart(doc, v, [150, 166, 126, 82], { nameSize: 1.6 });
+  const d = elecPart(doc, 'part:msm', v, [150, 166, 126, 82], { nameSize: 1.6 });
   elecPartTag(doc, `${b.msm.name} Back`, d.box);
   /* the leads drawn from here on, so a tag can be put where none runs */
   const drawn = [], poly0 = doc.poly;
@@ -753,8 +827,10 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
   const msmBox = d.box, right = msmBox[0] + msmBox[2], bottom = msmBox[1];
   /* comm: left, to the labels at the left */
   elecNestedLeads(doc, of('comm'), 'left', 24, 8, 158, 1.5);
+  const commAt = elecPlugFrames(doc, of('comm'), 'comm');
   /* MSM-SSC E-stops: up over their row, right, down to the labels at the right */
   elecNestedLeads(doc, of('estop'), 'right', 402, 7.5, 158, 1.5);
+  const estopAt = elecPlugFrames(doc, of('estop'), 'estop');
   /* dry contact and remote E-stop: under their row, right, through the inline connector */
   const cust = [...of('dry-contact'), ...of('remote-estop')].sort((a, b) => a.x - b.x);
   const custCols = [287, 299];
@@ -786,11 +862,12 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
   if (valves.length && !msmApart) for (const e of valves) {
     doc.poly([e.x, e.y - e.r, e.x, 156], { color: e.color, w: 0.35, id: 'lead:' + e.text });
     elecItem(doc, 'lp16:' + e.port, 'box', null, () => {
-      doc.rect(e.x - 5.5, 147, 11, 9, { color: '#64748b', w: 0.25, fill: '#ffffff' });
-      ['LP16-7 Female', 'to', 'LP16-7 Male'].forEach((t, i) => doc.text(t, e.x, 153.6 - i * 2.4, { size: 1.25, align: 'center' }));
+      /* as wide as the valve ports' spacing allows; larger words (AYK review, 11 Dec 2026) */
+      doc.rect(e.x - 5.5, 145, 11, 11, { color: '#64748b', w: 0.25, fill: '#ffffff' });
+      ['LP16-7 Female', 'to', 'LP16-7 Male'].forEach((t, i) => doc.text(t, e.x, 152.9 - i * 2.9, { size: 1.45, align: 'center' }));
     });
-    doc.poly([e.x, 147, e.x, 140], { color: e.color, w: 0.35, dash: ELEC_CUST });
-    elecNoteBox(doc, e.text.replace(/^To /, '').replace(/ · .*/, '').replace(/Master Valve\s*/, 'Master Valve '), e.x - 5.5, 140, 11, { fill: ELEC_TAG, size: 1.9, align: 'center' });
+    doc.poly([e.x, 145, e.x, 139], { color: e.color, w: 0.35, dash: ELEC_CUST });
+    elecNoteBox(doc, e.text.replace(/^To /, '').replace(/ · .*/, '').replace(/Master Valve\s*/, 'Master Valve '), e.x - 5.5, 139, 11, { fill: ELEC_TAG, size: 2, align: 'center' });
   }
   if (valves.length && msmApart) {
     const { w: pw, h: ph } = ELEC_PLUG, col = valves[0].color;
@@ -828,11 +905,11 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
     for (const e of valves) {
       doc.poly([e.x, top2 - ph, e.x, lp], { color: e.color, w: 0.35 });
       elecItem(doc, 'lp16:' + e.port, 'box', null, () => {
-        doc.rect(e.x - 5.5, lp - 9, 11, 9, { color: '#64748b', w: 0.25, fill: '#ffffff' });
-        ['LP16-7 Female', 'to', 'LP16-7 Male'].forEach((t, i) => doc.text(t, e.x, lp - 2.4 - i * 2.4, { size: 1.25, align: 'center' }));
+        doc.rect(e.x - 5.5, lp - 11, 11, 11, { color: '#64748b', w: 0.25, fill: '#ffffff' });
+        ['LP16-7 Female', 'to', 'LP16-7 Male'].forEach((t, i) => doc.text(t, e.x, lp - 3.1 - i * 2.9, { size: 1.45, align: 'center' }));
       });
-      doc.poly([e.x, lp - 9, e.x, tagTop], { color: e.color, w: 0.35 });
-      elecNoteBox(doc, 'Master Valve ' + num(e), e.x - 5.5, tagTop, 11, { fill: ELEC_TAG, size: 1.9, align: 'center' });
+      doc.poly([e.x, lp - 11, e.x, tagTop], { color: e.color, w: 0.35 });
+      elecNoteBox(doc, 'Master Valve ' + num(e), e.x - 5.5, tagTop, 11, { fill: ELEC_TAG, size: 2, align: 'center' });
     }
     /* callouts at the left, as the reference */
     const n1 = elecNoteBox(doc, 'Inline connector position to be determined by customer', xl - pw / 2 - 37, top1 - 5, 28, { size: 1.6, fill: '#ffffff', frame: '#cbd5e1', align: 'center', scale: true });
@@ -857,10 +934,10 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
   /* the first ACDP, below left; MSM power runs straight to it */
   const name = sh.acdp;
   const av = ctx.view('acdp', 'back');
-  let acdpEnds = [];
+  let acdpEnds = [], powerDropX = Infinity;   /* the MSM power leads' drop to the ACDP: the comm callout keeps left of it */
   if (name && av) {
     const a = elecAcdps(b).find(x => x.name === name) || {};
-    const ad = elecDrawPart(doc, av, [28, 72, 118, 44], { nameSize: 1.5 });
+    const ad = elecPart(doc, 'part:acdp', av, [28, 72, 118, 44], { nameSize: 1.5 });
     /* clear of the comm labels that hang down at the left (24, 32, … mm) */
     elecPartTag(doc, `${elecNamed('ACDP', name)} Back`, ad.box, false, of('comm').map((e, i) => 24 + i * 8));
     acdpEnds = elecEndsOn(ctx.links, ctx.sheetOf, 'acdp', name, ad.ports);
@@ -869,39 +946,52 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
       const m = ends.find(e => e.cable === 'power-' + pb && e.port === 'Power' + pb);
       const q = ad.ports['MSM' + pb];
       if (!m || !q) continue;
+      powerDropX = Math.min(powerDropX, q.x);
       const lane = pb === 'B' ? 163 : 156;
       doc.poly([m.x, m.y - m.r, m.x, lane, q.x, lane, q.x, q.y + q.r], { color: m.color, w: 0.35, dash: elecDashOf(m), id: 'lead:' + m.text });
     }
-    elecDropLeads(doc, acdpEnds.filter(e => /^power-/.test(e.cable) && !/^MSM/.test(e.port)), 68);
+    const drops = acdpEnds.filter(e => /^power-/.test(e.cable) && !/^MSM/.test(e.port));
+    elecDropLeads(doc, drops, 68);
+    const powerAt = elecPlugFrames(doc, drops, 'acdp power');
     const ac = elecAcIn(doc, acdpEnds, 68, setup);
     const acNote = elecNote(setup, 'acPower');
     if (ac && acNote.trim()) {
       const nb = elecNoteBox(doc, acNote, 150, 102, 82, { size: 2, id: 'note:acPower' });
-      elecLeaders(doc, nb, ac.plugs);   /* straight at each AC inline connector */
+      elecLeadersTo(doc, nb, [ac.rect]);   /* one line to the frame round the AC inline connectors */
     }
     /* left of the ACDP's yellow arrows, which reach down to the frame */
-    elecPanelNote(doc, setup, a.rack || '', 11.5, 45, 26, acdpEnds.filter(e => e.endY));
+    elecPanelNote(doc, setup, a.rack || '', 11.5, 45, 26, powerAt);
   } else {
     /* no ACDP drawn here: the MSM power leaves the sheet like any other lead */
     elecDropLeads(doc, ends.filter(e => /^power-/.test(e.cable)), 150);
   }
-  elecPanelNote(doc, setup, b.msm.rack || '', 330, 96, 66);   /* under the yellow arrows */
+  elecPanelNote(doc, setup, b.msm.rack || '', 330, 96, 66, estopAt);   /* under the yellow arrows */
+  /* the comm connectors at the left get the same callout, beside their frame (AYK review, 11 Dec 2026) */
+  if (commAt.length) {
+    const f = commAt.reduce((a, r) => ({ x: Math.min(a.x, r.x), y: Math.min(a.y, r.y), w: Math.max(a.x + a.w, r.x + r.w) - Math.min(a.x, r.x), h: a.h }));
+    const x0 = f.x + f.w + 4, w = Math.max(22, Math.min(52, powerDropX - 2.5 - x0));
+    /* as high as the lowest comm lane allows, so it stays clear of the ACDP's tag below */
+    const lane = Math.min(...of('comm').map(e => e.y - e.r)) - 8;
+    elecPanelNote(doc, setup, b.msm.rack || '', x0, Math.max(f.y + f.h, Math.min(f.y + f.h + 14, lane)), w, commAt, 1.6);
+  }
 }
 
 /** A further ACDP of the bank. */
 function elecAcdpSheet(doc, setup, b, name, ctx) {
   const a = elecAcdps(b).find(x => x.name === name) || {};
-  const ad = elecDrawPart(doc, ctx.view('acdp', 'back'), [60, 150, 230, 87], { nameSize: 2.2 });
+  const ad = elecPart(doc, 'part:acdp', ctx.view('acdp', 'back'), [60, 150, 230, 87], { nameSize: 2.2 });
   elecPartTag(doc, `${elecNamed('ACDP', name)} Back`, ad.box);
   const ends = elecEndsOn(ctx.links, ctx.sheetOf, 'acdp', name, ad.ports);
-  elecDropLeads(doc, ends.filter(e => /^power-/.test(e.cable)), 140);
+  const drops = ends.filter(e => /^power-/.test(e.cable));
+  elecDropLeads(doc, drops, 140);
+  const powerAt = elecPlugFrames(doc, drops, 'acdp power');
   const ac = elecAcIn(doc, ends, 140, setup);
   const acNote = elecNote(setup, 'acPower');
   if (ac && acNote.trim()) {
     const nb = elecNoteBox(doc, acNote, 300, 200, 100, { size: 2.6, id: 'note:acPower' });
-    elecLeaders(doc, nb, ac.plugs);   /* straight at each AC inline connector */
+    elecLeadersTo(doc, nb, [ac.rect]);   /* one line to the frame round the AC inline connectors */
   }
-  elecPanelNote(doc, setup, a.rack || '', 80, 78.5, 60, ends.filter(e => e.endY));   /* under the yellow arrows */
+  elecPanelNote(doc, setup, a.rack || '', 80, 78.5, 60, powerAt);   /* under the yellow arrows */
 }
 
 /** SSC backs (two at most) with their cooling fans. */
@@ -911,10 +1001,11 @@ function elecSscSheet(doc, setup, sh, ctx) {
     const c = setup.sscs.find(x => x.name === name) || {};
     /* two side by side; one alone sits in the middle of the sheet */
     const x0 = sh.items.length === 1 ? 22 + 195 / 2 : 22 + k * 195;
-    const d = elecDrawPart(doc, v, [x0, 118, 140, 122], { nameSize: 1.7 });
+    const d = elecPart(doc, 'part:ssc ' + name, v, [x0, 118, 140, 122], { nameSize: 1.7 });
     elecPartTag(doc, `${name} Back`, d.box);
     const ends = elecEndsOn(ctx.links, ctx.sheetOf, 'ssc', name, d.ports, 'From');
-    elecDropLeads(doc, ends, 112);
+    elecDropLeads(doc, ends, 114);
+    const plugsAt = elecPlugFrames(doc, ends, 'ssc ' + name);
     /* cooling fans: down, along the bottom, up to an LP16-3 inline socket per fan */
     const fp = d.ports['Cooling Fan'], fans = Math.max(0, Math.min(6, +c.fans || 0));
     if (fp && fans) {
@@ -922,17 +1013,17 @@ function elecSscSheet(doc, setup, sh, ctx) {
       doc.poly([fp.x, fp.y - fp.r, fp.x, low, bx, low, bx, top], { color: col, w: 0.35, id: 'fan:' + name });
       for (let f = 0; f < fans; f++) elecItem(doc, `fan:${name} ${f + 1}`, 'box', null, () => {
         const y = top - f * 8;
-        doc.line(bx, y, bx + 4, y, { color: col, w: 0.35 });
-        doc.rect(bx + 4, y - 3, 7, 6, { color: '#334155', w: 0.25 });
-        ['LP16-3', 'Inline', 'Socket'].forEach((t, i) => doc.text(t, bx + 7.5, y + 1.4 - i * 1.6, { size: 1.05, align: 'center' }));
-        doc.line(bx + 11, y, bx + 14, y, { color: col, w: 0.35 });
-        doc.rect(bx + 14, y - 2.5, 18, 5, { color: ELEC_INK, w: 0.3 });
-        doc.text('Cooling Fan ' + (f + 1), bx + 23, y - 0.9, { size: 2, align: 'center' });
+        doc.line(bx, y, bx + 3, y, { color: col, w: 0.35 });
+        doc.rect(bx + 3, y - 3.4, 9, 6.8, { color: '#334155', w: 0.25 });
+        ['LP16-3', 'Inline', 'Socket'].forEach((t, i) => doc.text(t, bx + 7.5, y + 1.75 - i * 1.95, { size: 1.4, align: 'center' }));
+        doc.line(bx + 12, y, bx + 14, y, { color: col, w: 0.35 });
+        doc.rect(bx + 14, y - 2.9, 21, 5.8, { color: ELEC_INK, w: 0.3 });
+        doc.text('Cooling Fan ' + (f + 1), bx + 24.5, y - 1, { size: 2.4, align: 'center' });
       });
     }
     /* under the yellow arrows; left of the title block where it would reach into it */
     const nx = x0 + 4 + 64 > ELEC_TB.x ? ELEC_TB.x - 66 : x0 + 4;
-    const pn = elecPanelNote(doc, setup, c.rack || '', nx, 51.5, 64, ends.filter(e => e.endY), 1.6);
+    const pn = elecPanelNote(doc, setup, c.rack || '', nx, 48, 64, plugsAt, 1.6);
     void pn;
   });
 }
@@ -944,7 +1035,7 @@ function elecFrontsSheet(doc, setup, sh, b, ctx) {
   const bank = elecBankSscs(setup, b.id).map(c => c.name);
   let jb = null;
   if (jbv) {
-    jb = elecDrawPart(doc, jbv, [112, 58, 136, 40], { nameSize: 2 });
+    jb = elecPart(doc, 'part:jb', jbv, [112, 58, 136, 40], { nameSize: 2 });
     elecPartTag(doc, 'Junction Box Front', jb.box, false, jb.list.map(p => p.x));
     /* the customer's main power cables: one connection, at the right, on the 2-connector box;
        both sides on the 4-connector box (AYK, 1 Dec 2026) */
@@ -969,12 +1060,14 @@ function elecFrontsSheet(doc, setup, sh, b, ctx) {
   const mv = ctx.view('module', 'front');
   sh.items.forEach((name, k) => {
     const x0 = sh.items.length === 1 ? 30 + 100 : 30 + k * 200;
-    const d = elecDrawPart(doc, v, [x0, 150, 120, 90], { nameSize: 2 });
+    const pid = 'part:ssc front ' + name, d = elecPart(doc, pid, v, [x0, 150, 120, 90], { nameSize: 2 });
+    /* the module string goes with its SSC when the SSC is moved or resized */
+    const pm = (doc.placedOf && doc.placedOf(pid)) || [0, 0], pk = doc.sizeOf ? doc.sizeOf(pid) : 1;
     /* tag under the SSC's left side, where no lead runs (its B+/B- drop to the junction box) */
-    elecTag(doc, `${name} Front`, d.box[0], 134);
+    elecTag(doc, `${name} Front`, d.box[0], 134 + pm[1] - (pk - 1) * 45);
     const ref = elecNote(setup, 'sscFront');
-    if (ref.trim()) elecNoteBox(doc, ref, d.box[0] - 2, 131.5, 42, { size: 1.8, id: 'note:sscFront' });
-    if (mv) elecModuleChain(doc, mv, d, x0 + 108, (setup.sscs.find(c => c.name === name) || {}).modules);
+    if (ref.trim()) elecNoteBox(doc, ref, d.box[0] - 2, 131.5 + pm[1] - (pk - 1) * 45, 42, { size: 1.8, id: 'note:sscFront' });
+    if (mv) elecModuleChain(doc, mv, d, x0 + 108 + pm[0] + (pk - 1) * 60, (setup.sscs.find(c => c.name === name) || {}).modules, name, pm[1]);
     const pair = pairs.length ? pairs[bank.indexOf(name) % pairs.length] : null;
     if (!pair) return;
     const bp = d.ports['B+'], bm = d.ports['B-'];
@@ -995,8 +1088,11 @@ function elecFrontsSheet(doc, setup, sh, b, ctx) {
  * below the string and in from the right; the module-to-module power alternates sides.
  * count: modules on this SSC (null = not given: the last one is "Module n").
  */
-function elecModuleChain(doc, mv, d, mx, count) {
-  const W = 56, H = 18.2, slots = [222, 196, 160];
+function elecModuleChain(doc, mv, d, mx, count, name, oy) {
+  oy = oy || 0;
+  /* every cable of the string has an id, so the engineer can re-route it (AYK review, 11 Dec 2026) */
+  const lid = t => 'chain:' + (name || '') + ' ' + t;
+  const W = 56, H = 18.2, slots = [222 + oy, 196 + oy, 160 + oy];
   const n = count >= 1 ? count : null;
   const shown = n && n < 3 ? slots.slice(0, n).map((y, i) => ({ y, label: 'Module ' + (i + 1) }))
     : [{ y: slots[0], label: 'Module 1' }, { y: slots[1], label: 'Module 2' }, { y: slots[2], label: 'Module ' + (n || 'n') }];
@@ -1020,10 +1116,10 @@ function elecModuleChain(doc, mv, d, mx, count) {
   /* between modules: comm straight down the jacks (N to the next S); power from + round to the next − */
   mods.slice(1).forEach((m, i) => {
     const a = mods[i];
-    doc.poly([a.N.x, a.N.y - a.N.r, m.S.x, m.S.y + m.S.r], green);
+    doc.poly([a.N.x, a.N.y - a.N.r, m.S.x, m.S.y + m.S.r], Object.assign({ id: lid('comm ' + (i + 1)) }, green));
     const lane = (mods.length - 2 - i) % 2 === 0 ? mx + 58 : mx + 44;
     const side = lane > a['+'].x ? 1 : -1;
-    doc.poly([a['+'].x + side * a['+'].r, a['+'].y, lane, a['+'].y, lane, m['-'].y, m['-'].x + side * m['-'].r, m['-'].y], red);
+    doc.poly([a['+'].x + side * a['+'].r, a['+'].y, lane, a['+'].y, lane, m['-'].y, m['-'].x + side * m['-'].r, m['-'].y], Object.assign({ id: lid('power ' + (i + 1)) }, red));
   });
   /* S, N, S+: down, left round the SSC, over its top, down into the string. SSC N, on the outer
      lane over the top, drops into Module 1 S from above; SSC S, on the inner lane, turns down
@@ -1031,19 +1127,19 @@ function elecModuleChain(doc, mv, d, mx, count) {
   const L = d.box[0];
   const jackX = Math.min(first.S.x, first.N.x) - first.S.r;
   const over = [
-    { p: P.S, lane: 148.5, col: L - 6, top: 244, down: Math.min(mx + 14, jackX - 3), to: last.N, style: green, end: 'left' },
-    { p: P.N, lane: 146.5, col: L - 9, top: 247, down: first.S.x, to: first.S, style: green, end: 'top' },
-    { p: P['S+'], lane: 144.5, col: L - 12, top: 250, down: mx + 24, to: last['+'], style: red, end: 'right' },
+    { p: P.S, lane: 148.5 + oy, col: L - 6, top: 244 + oy, down: Math.min(mx + 14, jackX - 3), to: last.N, style: green, end: 'left', id: 'S' },
+    { p: P.N, lane: 146.5 + oy, col: L - 9, top: 247 + oy, down: first.S.x, to: first.S, style: green, end: 'top', id: 'N' },
+    { p: P['S+'], lane: 144.5 + oy, col: L - 12, top: 250 + oy, down: mx + 24, to: last['+'], style: red, end: 'right', id: 'S+' },
   ];
   for (const o of over) {
     const pts = [o.p.x, out(o.p), o.p.x, o.lane, o.col, o.lane, o.col, o.top, o.down, o.top];
     if (o.end === 'top') pts.push(o.down, o.to.y + o.to.r);
     else pts.push(o.down, o.to.y, o.to.x + (o.end === 'left' ? -o.to.r : -o.to.r), o.to.y);
-    doc.poly(pts, o.style);
+    doc.poly(pts, Object.assign({ id: lid(o.id) }, o.style));
   }
   /* S−: below the string, up its right side, into Module 1 − */
   const m1 = first['-'], col = mx + 62;
-  doc.poly([P['S-'].x, out(P['S-']), P['S-'].x, 142.5, col, 142.5, col, m1.y, m1.x + m1.r, m1.y], red);
+  doc.poly([P['S-'].x, out(P['S-']), P['S-'].x, 142.5 + oy, col, 142.5 + oy, col, m1.y, m1.x + m1.r, m1.y], Object.assign({ id: lid('S-') }, red));
 }
 
 /** Draws every sheet of a confirmed setup onto doc (a pdfDoc, or the editor's SVG target) with

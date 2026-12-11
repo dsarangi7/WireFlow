@@ -215,6 +215,24 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   const withGroups = Object.assign({}, rec, { pages: 1, newPage() { this.pages++; return this; }, group(open, o) { if (open) groups.push(o.data); return this; } });
   s.edits = {}; L.elecDraw(withGroups, s, lib, { title: 'x' }, { only: msmSheet.n, interactive: true });
   ok(groups.some(g => g.id === 'tag:MSM-1 Back') && groups.some(g => g.id === 'note:panel' || /^box:/.test(g.id)) && groups.some(g => /^end:To SSC1 CommP/.test(g.id)) && groups.some(g => /^label:To SSC1 CommP/.test(g.id)), 'the editor sees tags, notes, connectors and their labels as separate items');
+  ok(groups.some(g => g.id === 'part:msm' && g.kind === 'part') && groups.some(g => g.id === 'part:acdp') && groups.some(g => /^frame:comm/.test(g.id)) && groups.some(g => /^frame:estop/.test(g.id)) && groups.some(g => /^frame:acdp power/.test(g.id)), 'the MSM and ACDP are items, and each group of inline connectors has a frame (AYK review, 11 Dec 2026)');
+  /* a part moved or resized: its leads start from its ports where it now is */
+  drawSheet({ [key]: { move: { 'part:msm': [12, -6] } } });
+  const movedLead = calls.find(c => c[0] === 'poly' && c[2] && c[2].id === leadId)[3];
+  ok(Math.abs(movedLead[0] - base[0] - 12) < 1e-6 && Math.abs(movedLead[1] - base[1] + 6) < 1e-6, 'a moved MSM takes the start of its leads with it');
+  drawSheet({ [key]: { size: { 'part:msm': 1.2 } } });
+  const bigLead = calls.find(c => c[0] === 'poly' && c[2] && c[2].id === leadId)[3];
+  ok(Math.abs(bigLead[0] - base[0]) > 1, 'a resized MSM moves its ports, and its leads follow');
+  /* the routes of an SSC front's module string can be re-routed: each has an id */
+  const frontSheet = shs.find(x => x.kind === 'fronts');
+  calls.length = 0; rec.pages = 1; s.edits = {};
+  L.elecDraw(rec, s, lib, { title: 'x' }, { only: frontSheet.n });
+  ok(['S', 'N', 'S+', 'S-'].every(t => calls.some(c => c[0] === 'poly' && c[2] && c[2].id === `chain:${frontSheet.items[0]} ${t}`)), 'the SSC to module cables have ids, so the engineer can re-route them');
+  /* the notes wrap without a hanging indent, the 19-pin connector carries no name, the project number is in the title block */
+  calls.length = 0; rec.pages = 1;
+  L.elecDraw(rec, s, lib, { title: 'x', projectNo: 'P1234' }, { only: 1 });
+  ok(texts(1).includes('Project No: P1234') && !texts(1).some(t => /pin connector/i.test(t)), 'project number in the title block; no "19-pin connector" name');
+  ok(!texts(1).some(t => /^ {2}\S/.test(t)), 'wrapped note lines start where their paragraph starts');
   delete s.edits;
 
   /* the real PDF */
@@ -229,7 +247,7 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   const choices = L.elecPartChoices(lib);
   ok(choices.some(c => c.part === 'inline') && choices.some(c => c.part === 'msm' && c.view === 'back') && choices.length >= 10, 'every part drawing of the store can be added');
   const pin = L.elecNewPart(lib, 'inline', 'side', 50, 60), pm = L.elecNewPart(lib, 'msm', 'back', 100, 60);
-  ok(pin.w === 6.5 && pin.h === 17.5 && pm.w === 80 && pm.h > 10 && pm.h < 80, 'an added inline connector is the size of the others; other parts 80 mm wide, in proportion');
+  ok(pin.w === 7.5 && pin.h === 20 && pm.w === 80 && pm.h > 10 && pm.h < 80, 'an added inline connector is the size of the others; other parts 80 mm wide, in proportion');
   const ac = [];
   const rec2 = { poly(p) { ac.push(['poly', p]); return this; }, line() { return this; }, rect() { return this; }, circle() { ac.push(['circle']); return this; }, text(t) { ac.push(['text', t]); return this; } };
   L.elecAdded(rec2, { add: [Object.assign({ id: 'add:p' }, pm)] }, lib);
