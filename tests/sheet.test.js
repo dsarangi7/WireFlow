@@ -173,7 +173,7 @@ function checkPdf(bytes) {
     ok('across racks: drawn dashed over the top, no loose ends', dashedLinks >= 4 && !/ to Rack 4| from Rack 2/.test(sv.svg()), dashedLinks);
     const one = L.sheetSvgTarget();
     L.sheetDraw(one, { bounds: bA, jbs: [jbA], wiring: L.cadWireSave(sscPlan, 'a'), settings: L.sheetSettings({}, 'x') });
-    ok('across racks: on its own, the SSC rack says where each lead goes', /S[−-] to Rack 4/.test(one.svg()) && /N to Rack 4/.test(one.svg()));
+    ok('across racks: on its own, the SSC rack draws a dotted lead to a "To Rack 4 …" arrow per lead', /To Rack 4 S\d* S[−-]/.test(one.svg()) && /To Rack 4 S\d* N</.test(one.svg()) && /stroke-dasharray="1.6 1.1"/.test(one.svg()) && /fill="#fcd34d"/.test(one.svg()), one.svg().match(/To Rack[^<]*/g));
   }
   ok('two racks over two sheets: the second rack fenced on sheet 1', (svgM2.svg().match(/class="sh-cable"/g) || []).length === 0 && /Please see sheet 2, Rack 3 SSC1 &amp;/.test(svgM2.svg()));
   fs.mkdirSync(path.join(ROOT, 'prototype-output'), { recursive: true });

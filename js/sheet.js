@@ -343,6 +343,14 @@ const SHEET_NOTE_TEXT = [
   '2. This cable is made by customer. Power Cable: 1*95mm², 0.6kV/1kV, Flame retardant properties according to IEC 60332. Please refer to TN0088 Junction Box Installation and Wiring Instructions for connection requirements.',
   '3. If the modules of one string are located on separate racks, AYK will supply the DC power cable + communication cable between the modules. Customers need to route and secure them. Customer needs to confirm the length.',
 ].join('\n');
+/** A yellow arrow pointing up, its tail at x, y, with the words reading upwards inside it
+    (as AYK's "To Sheet1 SSC2 S" on DWG2516). */
+function sheetUpArrow(doc, x, y, text) {
+  const ts = 2.2, b = (ts + 1.6) / 2, hh = b + 1.4, hl = 3.2;
+  const tw = pdfTextWidth(String(text), ts, false), L = Math.max(22, tw + hl + 3), top = y + L;
+  doc.poly([[x, top], [x + hh, top - hl], [x + b, top - hl], [x + b, y], [x - b, y], [x - b, top - hl], [x - hh, top - hl]], { close: true, fill: '#fcd34d', color: '#111827', w: 0.2 });
+  doc.text(String(text), x + ts * 0.36, y + 1.5, { size: ts, rot: 90, color: '#111827' });
+}
 function sheetWords(E, id, text) { const t = E && E.texts && E.texts[id]; return t != null ? t : text; }
 function sheetHidden(E, id) { return !!(E && E.hidden && E.hidden[id]); }
 /** Options that make a text item clickable in the editor (data-edit) and, when `drag` is
@@ -572,12 +580,14 @@ function sheetDraw(doc, model) {
     if (ia) doc.group(false);
   }
 
-  /* cables: communication under power */
+  /* cables: communication under power; a cable to or from another rack is dotted all along
+     (AYK DWG2516: SSC in one rack, its modules in another, 11 Dec 2026) */
+  const linked = new Set((W.links || []).filter(l => here(l.ssc)).flatMap(l => l.ids));
   for (const kind of ['comm', 'power']) {
     for (const c of W.cables) {
       if (c.kind !== kind || (c.ssc && !here(c.ssc))) continue;
       const pts = (E.cables && E.cables[c.id]) || c.pts;
-      doc.poly(pts.map(P.pt), { w: kind === 'power' ? 0.32 : 0.26, color: SHEET_COLORS[kind], id: ia ? c.id : null, cls: ia ? 'sh-cable' : null, hit: ia });
+      doc.poly(pts.map(P.pt), { w: kind === 'power' ? 0.32 : 0.26, color: SHEET_COLORS[kind], dash: c.link && !linked.has(c.id) ? [1.6, 1.1] : null, id: ia ? c.id : null, cls: ia ? 'sh-cable' : null, hit: ia });
     }
   }
 
@@ -593,12 +603,34 @@ function sheetDraw(doc, model) {
     const pts = [l.a, [l.a[0], top], [l.b[0], top], l.b].map(P.pt);
     doc.poly(pts, { w: l.kind === 'power' ? 0.32 : 0.26, color: SHEET_COLORS[l.kind], dash: [1.6, 1.1] });
   }
+  /* a lead whose other rack is not on this sheet: a yellow arrow up from its open end with
+     "To Rack 1 SSC2 S" inside (AYK DWG2516 writes "To Sheet1 SSC2 S": click it to change the words) */
+  /* the arrows of one SSC's leads stand side by side, outward from the rack in S−, S+, S, N
+     order, each joined to its lead's end by a short dotted line */
+  const xGroups = new Map();
   for (const c of W.cables) {
     if (!c.link || paired.has(c.id) || (c.ssc && !here(c.ssc))) continue;
     const pts = (E.cables && E.cables[c.id]) || c.pts;
-    const p = P.pt(c.to === 'ceiling' ? pts[pts.length - 1] : pts[0]);
-    const role = c.link.role.replace('-', '−');
-    doc.text(`${role} ${c.to === 'ceiling' ? 'to' : 'from'} ${c.link.rack || 'the other rack'}`, p[0] + (c.to === 'ceiling' ? 1 : 0), p[1] + 1.2, { size: 1.8, color: SHEET_COLORS[c.kind], align: c.to === 'ceiling' ? 'left' : 'center' });
+    const k = c.ssc + '|' + c.to;
+    if (!xGroups.has(k)) xGroups.set(k, []);
+    xGroups.get(k).push({ c: c, end: P.pt(c.to === 'ceiling' ? pts[pts.length - 1] : pts[0]) });
+  }
+  const midX = P.X((model.bounds.minX + model.bounds.maxX) / 2);
+  for (const g of xGroups.values()) {
+    g.sort((a, b) => (ROLE_ORDER[a.c.link.role] || 0) - (ROLE_ORDER[b.c.link.role] || 0));
+    const xs = g.map(e => e.end[0]), dir = (xs[0] >= midX ? 1 : -1);
+    const x0 = dir > 0 ? Math.max(...xs) : Math.min(...xs), base = Math.max(...g.map(e => e.end[1])) + 3;
+    g.forEach((e, i) => {
+      const c = e.c, id = 'xrack:' + c.id;
+      if (hid(id)) return;
+      const ax = x0 + dir * i * 5.2, at = (E.labels && E.labels[id]) || null, p = at ? P.pt(at) : [ax, base];
+      doc.poly([e.end, [p[0], e.end[1]], [p[0], p[1]]], { w: c.kind === 'power' ? 0.32 : 0.26, color: SHEET_COLORS[c.kind], dash: [1.6, 1.1] });
+      const role = c.link.role.replace('-', '−');
+      const text = words(id, `To ${c.link.rack || 'the other rack'} ${c.to === 'ceiling' ? 'S' + ((String(c.ssc).match(/\d+/) || [''])[0]) : c.ssc} ${role}`.replace(/\s+/g, ' '));
+      if (ia) doc.group(true, { cls: 'sh-edit', data: { edit: id } });
+      sheetUpArrow(doc, p[0], p[1], text);
+      if (ia) doc.group(false);
+    });
   }
 
   /* module labels S1-M1 … */
