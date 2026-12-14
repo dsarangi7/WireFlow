@@ -356,5 +356,28 @@ ok('refused: junction box terminals not taught', !nj.ok && /has no P1 terminals/
   ok('away SSC: no power crossings', away.crossings.length === 0, away.crossings.length);
 }
 
+/* ---------- liquid cooling (AYK 14 Dec 2026): modules stacked under the SSC ---------- */
+{
+  const lc = [];
+  for (let i = 0; i < 4; i++) {
+    const x0 = 0, y0 = 300 * i;
+    lc.push({ id: 'lm' + i, kind: 'module', x0: x0, y0: y0, x1: x0 + 600, y1: y0 + 260,
+      terminals: [['comm-S', 40, 190], ['comm-N', 40, 70], ['power-', 560, 200], ['power+', 560, 60]].map(([r, dx, dy]) => ({ role: r, x: x0 + dx, y: y0 + dy })) });
+  }
+  const sx = 120, sy = 1250;
+  lc.push({ id: 'lssc', kind: 'ssc', x0: sx, y0: sy, x1: sx + 338, y1: sy + 396,
+    terminals: [['S', 54], ['N', 99], ['S+', 139], ['B+', 185], ['B-', 232], ['S-', 278]].map(([r, dx]) => ({ role: r, x: sx + dx, y: sy + 55 })) });
+  lc.push({ id: 'ljb', kind: 'jb', x0: 90, y0: 1700, x1: 510, y1: 1800,
+    terminals: [['P1+', 102], ['P1-', 172], ['P2+', 242], ['P2-', 312]].map(([r, dx]) => ({ role: r, x: 90 + dx, y: 1740 })) });
+  const lsscs = [{ comp: lc.find(c => c.id === 'lssc'), key: 'lssc', name: 'SSC1', count: 4 }];
+  const air = W.cadWirePlan(lc, lsscs, { pair: 'P1' });
+  const liq = W.cadWirePlan(lc, lsscs, { pair: 'P1', cooling: 'liquid' });
+  const jumpsOf = p => p.cables.filter(c => /→S1-M\d+ power$/.test(c.id));
+  ok('liquid cooling: the plan works', liq.ok, liq.errors && liq.errors.join(' '));
+  ok('liquid cooling: power jumps between stacked modules loop out beside them', jumpsOf(liq).length === 3 && jumpsOf(liq).every(c => c.curve && Math.max(...c.pts.map(p => p[0])) > 560 + 5), jumpsOf(liq).map(c => c.pts.length).join());
+  ok('air cooling: the same jumps stay straight', jumpsOf(air).every(c => !c.curve), jumpsOf(air).map(c => c.pts.length).join());
+  ok('liquid cooling: no power crossings', liq.crossings.length === 0, liq.crossings.length);
+}
+
 console.log('\n' + (failed.length ? 'FAILED ' + failed.length + ':\n  ' + failed.join('\n  ') : 'Wiring tests passed: ' + passed));
 process.exitCode = failed.length ? 1 : 0;

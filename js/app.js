@@ -314,6 +314,7 @@ function rackDialog(o) {
       <div class="rd-new" hidden>
         <div class="field"><label for="rd-number">Project number *</label><input id="rd-number" maxlength="40" placeholder="e.g. S10195" autocomplete="off"></div>
         <div class="field"><label for="rd-pname">Project name (optional)</label><input id="rd-pname" maxlength="60" placeholder="e.g. MV Example battery room" autocomplete="off"></div>
+        ${coolingField('rd', null)}
       </div>
       <div class="field"><label for="rd-name">${esc(noun)} name *</label><input id="rd-name" maxlength="60" autocomplete="off">
         <div class="rd-chips" aria-label="Quick names"></div>
@@ -358,7 +359,9 @@ function rackDialog(o) {
         const same = list.find(x => x.number.toLowerCase() === number.toLowerCase());
         if (same) folder = same.id;
         else {
-          const nf = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), number: number, name: f.querySelector('#rd-pname').value.trim(), created: new Date().toISOString() };
+          const cooling = coolingOf(f, 'rd');
+          if (!cooling) { err('Choose the module type: air cooling or liquid cooling.'); return; }
+          const nf = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), number: number, name: f.querySelector('#rd-pname').value.trim(), cooling: cooling, created: new Date().toISOString() };
           list.push(nf);
           if (!foldersSave(list)) { err('Could not save the project on this device (storage is blocked).'); return; }
           folder = nf.id;
@@ -372,6 +375,17 @@ function rackDialog(o) {
   });
 }
 
+/* the module type of a project, asked when it starts (AYK 14 Dec 2026): air-cooled and
+   liquid-cooled racks are wired differently (DWG2595 / the water-cooling layout) */
+const COOLINGS = [['air', 'Air cooling'], ['liquid', 'Liquid cooling']];
+const folderCooling = folder => (folder && folder.cooling === 'liquid' ? 'liquid' : 'air');
+function coolingField(pre, cur) {
+  return `<div class="field" role="radiogroup" aria-label="Module type"><label>Module type *</label>
+    <div style="display:flex;gap:18px;margin:4px 0">${COOLINGS.map(([v, t]) => `<label style="display:inline-flex;align-items:center;gap:6px;font-weight:400;margin:0;cursor:pointer"><input type="radio" name="${pre}-cooling" value="${v}" ${cur === v ? 'checked' : ''} style="width:auto;margin:0"> ${t}</label>`).join('')}</div>
+    <p class="muted small">Liquid-cooled racks are wired in the liquid-cooled style (modules stacked under their SSC).</p></div>`;
+}
+const coolingOf = (f, pre) => { const r = f.querySelector(`input[name="${pre}-cooling"]:checked`); return r ? r.value : null; };
+
 /** Rename or delete a project (deleting only an empty one). Resolves true when changed. */
 function folderDialog(folder, rackCount) {
   return new Promise(resolve => {
@@ -381,6 +395,7 @@ function folderDialog(folder, rackCount) {
       <h3>Project</h3>
       <div class="field"><label for="fd-number">Project number *</label><input id="fd-number" maxlength="40" value="${esc(folder.number)}" autocomplete="off"></div>
       <div class="field"><label for="fd-name">Project name (optional)</label><input id="fd-name" maxlength="60" value="${esc(folder.name || '')}" autocomplete="off"></div>
+      ${coolingField('fd', folder.number ? folder.cooling || 'air' : null)}
       <p class="warn small fd-err" role="alert"></p>
       <div class="modal-actions">
         ${rackCount ? '' : '<button type="button" class="btn btn-ghost" data-del style="margin-right:auto">Delete empty project</button>'}
@@ -400,7 +415,9 @@ function folderDialog(folder, rackCount) {
       const list = foldersLoad();
       if (list.some(x => x.id !== folder.id && x.number.toLowerCase() === number.toLowerCase())) { f.querySelector('.fd-err').textContent = 'Another project already has this number.'; return; }
       const me = list.find(x => x.id === folder.id);
-      if (me) { me.number = number; me.name = f.querySelector('#fd-name').value.trim(); foldersSave(list); }
+      const cooling = coolingOf(f, 'fd');
+      if (!cooling) { f.querySelector('.fd-err').textContent = 'Choose the module type: air cooling or liquid cooling.'; return; }
+      if (me) { me.number = number; me.name = f.querySelector('#fd-name').value.trim(); me.cooling = cooling; foldersSave(list); }
       close(true);
     };
   });
@@ -469,7 +486,7 @@ async function renderDashboard(folderId) {
         <div>
           <a class="dash-crumb" href="#/wiring">← All projects</a>
           <h1>${folder ? esc(folder.number) : 'Racks not in a project'}</h1>
-          <p>${folder ? (folder.name ? esc(folder.name) + ' · ' : '') + `${shown.length} rack${shown.length === 1 ? '' : 's'}. New racks imported here use the parts already taught on this project's racks.` : 'Racks imported before projects existed. Use Rename / move on a rack to put it in a project.'}</p>
+          <p>${folder ? (folder.name ? esc(folder.name) + ' · ' : '') + (folderCooling(folder) === 'liquid' ? 'Liquid cooling' : 'Air cooling') + ' · ' + `${shown.length} rack${shown.length === 1 ? '' : 's'}. New racks imported here use the parts already taught on this project's racks.` : 'Racks imported before projects existed. Use Rename / move on a rack to put it in a project.'}</p>
         </div>
         <div class="dash-actions">
           ${folder ? '<button class="btn-site btn-site-ghost" id="dash-edit-folder">Rename project</button><button class="btn-site btn-site-ghost btn-site-danger" id="dash-del-folder">Delete project</button>' : ''}
@@ -2402,7 +2419,7 @@ async function renderCadPage(id) {
     rememberWiring();
     const inp = wiringInputs();
     let plan;
-    try { plan = cadWirePlan(inp.comps, inp.sscs, { pair: inp.pair, tray: inp.tray, orders: orders || undefined }); } catch (e) { plan = { ok: false, errors: [e.message] }; }
+    try { plan = cadWirePlan(inp.comps, inp.sscs, { pair: inp.pair, tray: inp.tray, orders: orders || undefined, cooling: folderCooling(rackFolder(project)) }); } catch (e) { plan = { ok: false, errors: [e.message] }; }
     if (!plan.ok) { wiringHistory.pop(); say(plan.errors.join(' ') + (orders ? ' Your numbering is kept: fix this and press Draw the wiring again.' : ''), 'warn'); return false; }
     /* the engineer's numbering no longer fits (module counts or parts changed): keep it and
        the wiring as they are rather than drawing another numbering over them */
@@ -3494,7 +3511,7 @@ async function renderSheetPage(id, copy) {
   let parts = partsOf(cad);
   cad.sheetCopies = cad.sheetCopies || [];
   if (copy && !cad.sheetCopies[copy - 1]) { location.replace(`#/sheet/${id}`); return; }
-  const st = sheetSettings(copy ? cad.sheetCopies[copy - 1] : cad.sheet, project.name);
+  const st = sheetSettings(copy ? cad.sheetCopies[copy - 1] : cad.sheet, project.name, folderCooling(rackFolder(project)));
   /* other racks of the same project drawn beside this one (AYK DWG2586 sheet 2: Rack 2 and Rack 3) */
   const projectRacks = project.folder ? (await localProjects()).filter(p => p.underlay_kind === 'cad' && p.folder === project.folder && p.id !== project.id)
     .sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true })) : [];
@@ -3535,7 +3552,7 @@ async function renderSheetPage(id, copy) {
   const docs = () => [copy ? cad.sheet || {} : null].concat(cad.sheetCopies).map((d, i) => (i === copy ? { pages: st.pages } : d || {}));
   const countOf = d => Math.max(1, (d.pages && d.pages.count) || 1);
   const numbering = () => {
-    const D = docs(), mainF = copy ? sheetSettings(cad.sheet, project.name).fields : F;
+    const D = docs(), mainF = copy ? sheetSettings(cad.sheet, project.name, folderCooling(rackFolder(project))).fields : F;
     const m = String(mainF.sheet || '').match(/(\d+)\s*OF\s*(\d+)/i);
     const first = m ? +m[1] : 1, sum = D.reduce((n, d) => n + countOf(d), 0);
     const starts = []; let at = first;
@@ -4661,7 +4678,7 @@ async function renderSheetPage(id, copy) {
       const N = numbering(), list = [];
       for (let d = 0; d <= cad.sheetCopies.length; d++) {
         if (d === copy) { list.push(model()); continue; }
-        const s2 = sheetSettings(d ? cad.sheetCopies[d - 1] : cad.sheet, project.name);
+        const s2 = sheetSettings(d ? cad.sheetCopies[d - 1] : cad.sheet, project.name, folderCooling(rackFolder(project)));
         const R2 = await racksFor(s2.racks, s2.edits.rackShifts);
         list.push({ flat: R2.flat, bounds: R2.layout, jbs: R2.jbs, parts: R2.parts, wiring: R2.wiring, settings: s2, logo: logo, unit: unit, components: R2.sheetComps, grounds: R2.grounds, ground0: R2.ground0, sheetNo: { first: N.starts[d], total: N.total } });
       }

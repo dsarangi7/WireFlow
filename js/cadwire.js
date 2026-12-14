@@ -305,10 +305,33 @@ function cadwCurve(t1, t2, sag, dir) {
   return pts;
 }
 
+/** A loop between two terminals one above the other, bowing sideways by `bulge` (dir -1 left,
+    1 right): the liquid-cooled racks' power jumps between stacked modules (AYK DWG2595). */
+function cadwSideLoop(t1, t2, bulge, dir) {
+  const pts = [], c1 = [t1.x + dir * bulge * 1.33, t1.y], c2 = [t2.x + dir * bulge * 1.33, t2.y];
+  for (let i = 0; i <= 20; i++) {
+    const t = i / 20, u = 1 - t;
+    pts.push([u * u * u * t1.x + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * t2.x,
+      u * u * u * t1.y + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * t2.y]);
+  }
+  pts.curve = true;
+  return pts;
+}
+
 /** Jump between consecutive modules in the string (power + -> -, or comm S -> N). */
 function cadwJump(m1, m2, t1, t2, cols, kind) {
   const sameCol = m1._col === m2._col;
   const straight = [[t1.x, t1.y], [t2.x, t2.y]];
+  /* liquid cooling (AYK DWG2595 and the water-cooling layout): modules stacked in a column;
+     power jumps loop outward beside the modules (away from their middle), communication runs
+     straight down the other side */
+  if (cols && cols.cooling === 'liquid' && sameCol && kind === 'power') {
+    const mid = (m1.x0 + m1.x1) / 2, dir = (t1.x + t2.x) / 2 >= mid ? 1 : -1;
+    const loops = [40, 25, 60].map(b => cadwSideLoop(t1, t2, cadwU(b), dir));
+    const keep = cadwPortFree(cadwKeepInside(loops, cols.bounds), cols);
+    keep.alts = [];
+    if (keep.length) return keep;
+  }
   if (sameCol && (!cols || !cols.bodies || cadwClear(straight, cols, [m1, m2])) && !(cols && cadwPortHits(straight, cols.ports).length)) return [straight];
   const routes = cadwJumpRoutes(m1, m2, t1, t2, cols, kind);
   if (sameCol && !routes.length) routes.push(straight);
@@ -550,6 +573,9 @@ function cadWirePlan(comps, sscs, opts) {
   if (modules.some(m => need.module.some(r => !cadwTerm(m, r)))) errors.push('Module terminals are missing: teach the battery module with its four terminals.');
   if (sscs.some(s => (s.remote ? ['S', 'N', 'S+', 'S-'] : need.ssc).some(r => !cadwTerm(s.comp, r)))) errors.push('SSC terminals are missing: teach the SSC and click its six connectors (S, N, S+, B+, B−, S−).');
   const cols = cadwColumns(comps);
+  /* the project's module type (asked when the project starts): liquid-cooled racks wire the
+     modules stacked under their SSC in the liquid-cooled style */
+  cols.cooling = opts.cooling === 'liquid' ? 'liquid' : 'air';
   const jbNames = cadJbNames(comps);
   const allJbs = comps.filter(c => c.kind === 'jb');
   const jbFor = new Map();

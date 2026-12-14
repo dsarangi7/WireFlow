@@ -42,13 +42,13 @@ function sheetDefaults(name) {
   };
 }
 /** Settings with defaults filled in (fields, plugs, labels, edits). */
-function sheetSettings(saved, name) {
+function sheetSettings(saved, name, cooling) {
   const s = saved || {};
   const f = Object.assign(sheetDefaults(name), s.fields || {});
   if (!Array.isArray(f.revs) || !f.revs.length) f.revs = sheetDefaults(name).revs;
   return { fields: f, plugs: s.plugs !== false, edits: Object.assign({ cables: {}, labels: {}, kinds: {}, ground: null, plugLabel: null, texts: {}, hidden: {}, added: [] }, s.edits || {}),
     pages: Object.assign({ count: 1, of: {}, notes: {} }, s.pages || {}),
-    racks: Array.isArray(s.racks) ? s.racks.slice() : [] };
+    racks: Array.isArray(s.racks) ? s.racks.slice() : [], cooling: cooling === 'liquid' ? 'liquid' : 'air' };
 }
 
 /* ---------------- several racks on one sheet ---------------- */
@@ -459,8 +459,10 @@ function sheetFrame(doc, st, nStrings, logo, ia) {
   field('Design Name:', F.designName, 18.6);
 
   /* legend (fixed) */
-  let legend = [['comm', 'Comm. Line: Cat6 Ethernet cable or higher grade, 23AWG'], ['power', 'Main Power Line: 0.6kV/1kV 1*95mm², OD:18.5mm Max']];
-  if (st.plugs) legend.push(['plugB', 'Customer Side Power Line: 0.6kV/1kV, 1*95mm²'], ['plugA', 'Customer Side Power Line: 0.6kV/1kV, 1*95mm²']);
+  /* liquid-cooled racks use 1.8kV/3kV cable (AYK's water-cooling layout, DWG2588) */
+  const kv = st.cooling === 'liquid' ? '1.8kV/3kV' : '0.6kV/1kV', od = st.cooling === 'liquid' ? 'OD:19±0.5mm Max' : 'OD:18.5mm Max';
+  let legend = [['comm', 'Comm. Line: Cat6 Ethernet cable or higher grade, 23AWG'], ['power', `Main Power Line: ${kv} 1*95mm², ${od}`]];
+  if (st.plugs) legend.push(['plugB', `Customer Side Power Line: ${kv}, 1*95mm²`], ['plugA', `Customer Side Power Line: ${kv}, 1*95mm²`]);
   legend = legend.filter(l => !sheetHidden(E, 'legend:' + l[0])).map(l => [l[0], sheetWords(E, 'legend:' + l[0], l[1])]);
   /* boxed, bold, sitting on top of the title block (as on DWG2396) */
   const [lx, ly] = off('legend');

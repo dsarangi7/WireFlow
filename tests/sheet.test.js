@@ -171,6 +171,9 @@ function checkPdf(bytes) {
     L.sheetDraw(sv, { bounds: X.flat.bounds, jbs: X.jbs, parts: X.parts, wiring: X.wiring, settings: L.sheetSettings({}, 'x'), components: X.components, grounds: X.grounds, ground0: X.ground0 });
     const dashedLinks = (sv.svg().match(/<polyline[^>]*stroke-dasharray="1.6 1.1"/g) || []).length;
     ok('across racks: drawn dashed over the top, no loose ends', dashedLinks >= 4 && !/ to Rack 4| from Rack 2/.test(sv.svg()), dashedLinks);
+    const liq = L.sheetSvgTarget();
+    L.sheetDraw(liq, { bounds: bA, jbs: [jbA], wiring: L.cadWireSave(sscPlan, 'a'), settings: L.sheetSettings({}, 'x', 'liquid') });
+    ok('liquid cooling: the legend gives 1.8kV/3kV cable', /Main Power Line: 1\.8kV\/3kV 1\*95mm²/.test(liq.svg()) && !/0\.6kV\/1kV 1\*95/.test(liq.svg()));
     const one = L.sheetSvgTarget();
     L.sheetDraw(one, { bounds: bA, jbs: [jbA], wiring: L.cadWireSave(sscPlan, 'a'), settings: L.sheetSettings({}, 'x') });
     ok('across racks: on its own, the SSC rack draws a dotted lead to a "To Rack 4 …" arrow per lead', /To Rack 4 S\d* S[−-]/.test(one.svg()) && /To Rack 4 S\d* N</.test(one.svg()) && /stroke-dasharray="1.6 1.1"/.test(one.svg()) && /fill="#fcd34d"/.test(one.svg()), one.svg().match(/To Rack[^<]*/g));
