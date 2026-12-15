@@ -37,7 +37,7 @@ const ELEC_MSM_MODELS = {
 
 /* The part drawings every project uses (assets/elec/parts.json, from AYK's CADS folder).
    The junction box front is kept (AYK, 20 Nov 2026); only its HVIL wire to the SSC is gone. */
-const ELEC_PARTS = ['msm', 'msm6', 'msm3', 'ssc', 'jb2', 'jb4', 'acdp', 'module', 'inline'];
+const ELEC_PARTS = ['msm', 'msm6', 'msm3', 'ssc', 'jb2', 'jb4', 'acdp', 'module', 'moduleLiquid', 'inline'];
 /** The drawing (part id) of a bank's MSM: its model's own, the 9-SSC one when not chosen yet. */
 function elecMsmDrawing(b) { const m = b && b.msm && ELEC_MSM_MODELS[b.msm.model]; return m ? m.drawing : 'msm'; }
 

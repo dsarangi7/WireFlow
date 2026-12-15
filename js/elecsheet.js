@@ -1076,7 +1076,7 @@ function elecFrontsSheet(doc, setup, sh, b, ctx) {
   }
   /* SSC B+ / B- to the junction box: odd SSCs of the bank to the first Bus pair, even to the second */
   const pairs = jb ? (() => { const plus = jb.list.filter(p => p.name === 'Bus+'), minus = jb.list.filter(p => p.name === 'Bus-'); return plus.map((p, i) => ({ plus: p, minus: minus[i] })).filter(p => p.minus); })() : [];
-  const mv = ctx.view('module', 'front');
+  const mv = (ctx.cooling === 'liquid' && ctx.view('moduleLiquid', 'front')) || ctx.view('module', 'front');
   sh.items.forEach((name, k) => {
     const x0 = sh.items.length === 1 ? 30 + 100 : 30 + k * 200;
     const pid = 'part:ssc front ' + name, d = elecPart(doc, pid, v, [x0, 150, 120, 90], { nameSize: 2 });
@@ -1171,6 +1171,9 @@ function elecDraw(doc0, setup, lib, info, opts) {
     links: elecLinks(setup),
     sheetOf: elecSheetOf(sheets),
     view: (part, v) => { const p = lib.parts.find(x => x.id === part); return p && p.views.find(x => x.id === v); },
+    /* the project's module type (asked at project start): liquid-cooled projects draw AYK's
+       A2049602 module, air-cooled ones MODULE.dxf */
+    cooling: info && info.cooling === 'liquid' ? 'liquid' : 'air',
   };
   const bankOf = id => setup.banks.find(b => b.id === id);
   elecInlineView = ctx.view('inline', 'side') || null;

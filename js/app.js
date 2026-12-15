@@ -1145,6 +1145,7 @@ function elecSheetInfoOf(setup, folder) {
     title: `${folder ? folder.number + ' ' : ''}Battery System Electrical Connection Diagram`,
     /* the project number in the title block (AYK review, 11 Dec 2026): the folder's, unless typed */
     projectNo: i.projectNo || (folder ? folder.number : ''),
+    cooling: folderCooling(folder),
     date: d.getFullYear() + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + String(d.getDate()).padStart(2, '0'),
   });
 }

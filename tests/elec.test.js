@@ -94,7 +94,7 @@ ok(!E.elecPortBlocked('jb', 'Bus+'), 'the junction box front is kept');
 ok(!E.elecPortBlocked('ssc', 'PowerP'), 'other SSC ports are wired');
 ok(E.elecPortBlocked('msm', 'SSC3B') && E.elecPortBlocked('msm', 'SSC9B') && E.elecPortBlocked('ssc', 'CommB'), 'backup comm is not wired');
 ok(!E.elecPortBlocked('msm', 'SSC3P') && !E.elecPortBlocked('ssc', 'CommP'), 'primary comm is wired');
-eq(E.ELEC_PARTS, ['msm', 'msm6', 'msm3', 'ssc', 'jb2', 'jb4', 'acdp', 'module', 'inline'], 'the part drawings');
+eq(E.ELEC_PARTS, ['msm', 'msm6', 'msm3', 'ssc', 'jb2', 'jb4', 'acdp', 'module', 'moduleLiquid', 'inline'], 'the part drawings');
 
 /* confirmed connection: MSM SSCnP -> SSCn CommP, n = position of the SSC in its bank */
 const two2 = E.elecNewSetup();
@@ -188,7 +188,7 @@ ok(!links.some(l => /B$/.test(l.from.port) || l.to.port === 'CommB'), 'backup co
 const lib = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../assets/elec/parts.json'), 'utf8'));
 const view = (p, v) => lib.parts.find(x => x.id === p).views.find(x => x.id === v);
 const names = v => v.ports.map(q => q.name);
-eq(lib.parts.map(p => p.id), ['msm', 'msm6', 'msm3', 'ssc', 'jb2', 'jb4', 'acdp', 'module', 'inline'], 'nine parts');
+eq(lib.parts.map(p => p.id), ['msm', 'msm6', 'msm3', 'ssc', 'jb2', 'jb4', 'acdp', 'module', 'moduleLiquid', 'inline'], 'ten parts');
 const inl = view('inline', 'side');
 ok(inl.h > inl.w * 2 && inl.w > 10 && inl.w < 12, 'inline connector (P1562): one connector, tall, about 11 x 35');
 eq(names(inl), ['top', 'bottom'], 'inline connector: a cable end at the top and bottom');
@@ -200,6 +200,12 @@ ok(['jb2', 'jb4'].every(id => view(id, 'front').ports.every(q => q.sure)), 'junc
 const jx = view('jb4', 'front').ports.map(q => q.x);
 ok(jx.every((x, i) => !i || x > jx[i - 1]), '4-connector names run left to right');
 eq(lib.parts.find(p => p.id === 'module').views.map(v => v.id), ['front'], 'module: front only, no back');
+/* the liquid-cooled module (AYK A2049602, 15 Dec 2026): front only, same ports in the same places */
+{
+  const ml = view('moduleLiquid', 'front'), ma = view('module', 'front');
+  eq(names(ml), ['S', 'N', '+', '-'], 'liquid-cooled module front: S, N, +, -');
+  ok(ml.ports.every(q => q.sure) && Math.abs(ml.w - 760) < 1 && ml.d !== ma.d, 'liquid-cooled module: its own drawing, 760 mm wide');
+}
 const msm = view('msm', 'back');
 eq(msm.ports.length, 39, 'MSM back: 38 connectors + the 19-pin');
 for (const nm of ['Cloud', 'EMS', 'PCS', 'Spare', 'Dry Contact', 'Ex.FanFB', 'PowerP', 'PowerB', 'Valve 1', 'Valve 2'])

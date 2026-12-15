@@ -228,6 +228,11 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   calls.length = 0; rec.pages = 1; s.edits = {};
   L.elecDraw(rec, s, lib, { title: 'x' }, { only: frontSheet.n });
   ok(['S', 'N', 'S+', 'S-'].every(t => calls.some(c => c[0] === 'poly' && c[2] && c[2].id === `chain:${frontSheet.items[0]} ${t}`)), 'the SSC to module cables have ids, so the engineer can re-route them');
+  /* a liquid-cooled project draws AYK's liquid-cooled module (A2049602) in the string, wired the same */
+  const airPolys = calls.filter(c => c[0] === 'poly').length;
+  calls.length = 0; rec.pages = 1;
+  L.elecDraw(rec, s, lib, { title: 'x', cooling: 'liquid' }, { only: frontSheet.n });
+  ok(calls.filter(c => c[0] === 'poly').length !== airPolys && ['S', 'N', 'S+', 'S-'].every(t => calls.some(c => c[0] === 'poly' && c[2] && c[2].id === `chain:${frontSheet.items[0]} ${t}`)), 'liquid cooling: the liquid-cooled module drawing, same cables');
   /* the notes wrap without a hanging indent, the 19-pin connector carries no name, the project number is in the title block */
   calls.length = 0; rec.pages = 1;
   L.elecDraw(rec, s, lib, { title: 'x', projectNo: 'P1234' }, { only: 1 });

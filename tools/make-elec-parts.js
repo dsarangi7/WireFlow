@@ -5,6 +5,7 @@
  *               A2008305; 1:1 in mm). Found by their "1-9 ", "1-6 ", "1-3 " name prefix.
  *   SSC.dxf     SSC front (left view) and back (right view), in a 1:5 factory frame
  *   MODULE.dxf  module front (upper view, ports S, N, +, −); its back (lower view) is not used
+ *   Front Side_A2049602 …dxf  liquid-cooled module front (AYK A2049602), same ports as above
  *   JUNCTION BOX2.dxf junction box with 2 Bus connectors: front (left view); back not used
  *   JUNCTION BOX4.dxf junction box with 4 Bus connectors: front only
  *   A2012504 AC_Breaker_Panel_12.DXF  ACDP panel (one view, AYK 24 Nov 2026)
@@ -39,6 +40,9 @@ const PARTS = [
   { id: 'jb4', file: 'JUNCTION BOX4.dxf', label: 'Junction box, 4 connectors', views: [{ id: 'front', label: 'Junction box front (4 connectors)' }] },
   { id: 'acdp', file: /AC_Breaker_Panel.*.dxf$/i, label: 'ACDP (AC breaker panel)', views: [{ id: 'back', label: 'ACDP back' }] },
   { id: 'module', file: 'MODULE.dxf', label: 'Battery module', order: '-y', views: [{ id: 'front', label: 'Module front' }, { id: 'back', label: 'Module back', drop: true }] },
+  /* AYK A2049602 (15 Dec 2026): the liquid-cooled module, front only (its back is not used,
+     like the air module's); drawn on the electrical sheets of liquid-cooled projects */
+  { id: 'moduleLiquid', file: /^Front Side_A2049602 .*\.dxf$/i, label: 'Battery module, liquid cooling', views: [{ id: 'front', label: 'Liquid-cooled module front' }] },
   { id: 'inline', file: 'P1562 Inline Connector.dxf', label: 'Inline connector', paper: true, pick: 'leftmost', views: [{ id: 'side', label: 'Inline connector' }] },
 ];
 const DEST = path.join(ROOT, 'assets', 'elec', 'parts.json');
@@ -351,7 +355,7 @@ for (const p of out.parts) for (const v of p.views) {
   else if (p.id === 'acdp') v.ports = acdpPorts(v);
   else if (p.id === 'jb2') v.ports = jbPorts(v, 2, 14.8);
   else if (p.id === 'jb4') v.ports = jbPorts(v, 4, 12.5);
-  else if (p.id === 'module') v.ports = modulePorts(v);
+  else if (p.id === 'module' || p.id === 'moduleLiquid') v.ports = modulePorts(v);
   else if (p.id === 'inline') v.ports = inlinePorts(v);
   else v.ports = [];
   v.partId = p.id; housingTops(v); delete v.partId;
