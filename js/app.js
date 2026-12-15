@@ -3592,7 +3592,7 @@ async function renderSheetPage(id, copy) {
             <div class="ed-add"><button class="btn btn-ghost btn-sm" data-sh-tool="rack" title="Drag on the sheet to move the whole rack with its wiring and labels (when a larger size pushes part of it off the drawing area)">Move the rack</button>
               <button class="btn btn-ghost btn-sm" id="sh-rack-centre" title="Put the rack back in the middle of the drawing area">Centre the rack</button></div>
             <p class="muted small"><b>Look closely:</b> the <b>mouse wheel</b> zooms in where the pointer is (or + / −, 0 fits the sheet) · drag the paper to move around · click a crossing in the list to zoom to it.</p>
-            <p class="muted small"><b>Edit the wiring:</b> <b>double-click</b> any cable (power or communication) to send it <b>another way</b> (each way shows its length and crossings) or to draw it <b>straight</b>, <b>bent</b> or <b>curved</b> ·<b>pull a cable</b>: across a section to move it, along a section to move the next bend (so it takes a new bend round a port), near a terminal to step it aside (a short stub stays in the terminal) · drag a curved cable sideways to change its curve · <b>Shift + double-click</b> a bent cable to add a bend there · <b>right-click</b> a cable to put it back as planned or pick another way, or a note, label or your own item to delete it. Labels, the Note 2 label and the grounding-point label can be dragged too.</p>
+            <p class="muted small"><b>Edit the wiring:</b> <b>double-click</b> any cable (power or communication) to send it <b>another way</b> (each way shows its length and crossings) or to draw it <b>straight</b>, <b>bent</b>, <b>rounded</b> (cable-like bends; the default at an SSC) or <b>curved</b> ·<b>pull a cable</b>: across a section to move it, along a section to move the next bend (so it takes a new bend round a port), near a terminal to step it aside (a short stub stays in the terminal) · drag a curved cable sideways to change its curve · <b>Shift + double-click</b> a bent cable to add a bend there · <b>right-click</b> a cable to put it back as planned or pick another way, or a note, label or your own item to delete it. Labels, the Note 2 label and the grounding-point label can be dragged too.</p>
             <p class="small" id="sh-cross" role="status"></p>
             <ul class="sh-xlist" id="sh-xlist"></ul>
             <button class="btn btn-ghost btn-sm" id="sh-undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
@@ -3623,11 +3623,13 @@ async function renderSheetPage(id, copy) {
           </section>
           <section>
             <h3>Sheets</h3>
-            <p class="muted small"><b>Duplicate sheet</b> adds an exact copy of the open sheet as the next sheet (all wiring, title block, notes and moves); change the copy on its own, for example tick another rack under "Racks on this sheet" to draw the racks together. <b>Split strings</b> adds a sheet that wires only the strings you give it (AYK DWG2586): the others are fenced in purple with "Please see sheet N…". The title block's Sheet field of the first sheet ("1 OF 14") numbers it; the next sheets count on. Download PDF puts every sheet in one file.</p>
+            <p class="muted small"><b>Duplicate sheet</b> adds an exact copy of the open sheet as the next sheet (all wiring, title block, notes and moves); change the copy on its own, for example tick another rack under "Racks on this sheet" to draw the racks together. <b>Split strings</b> adds a sheet that wires only the strings you give it (AYK DWG2586): the others are fenced in purple with "Please see sheet N…". The title block's Sheet field of the first sheet ("1 OF 14") numbers it; the next sheets count on. <b>Routing page</b> adds the last sheet as AYK DWG2600 sheet 4: the rack wired again with the routing note and three callouts (on the top of, on the side of, under the cable brackets) to drag onto the typical cable runs. Download PDF puts every sheet in one file.</p>
             <div id="sh-pages"></div>
           </section>
           <section>
             <h3>Title block</h3>
+            <label class="sh-field"><span>Heading</span><input type="text" data-f="heading" value="${esc(F.heading || '')}" maxlength="80" placeholder="Wiring Diagram: ${esc(F.designName || 'Bank 1')}"></label>
+            <label class="sh-field" title="Boxed under the heading, top left"><span>Stage</span><select data-f="stage">${SHEET_STAGES.concat(['']).map(v => `<option value="${v}" ${(F.stage == null ? 'For Review' : F.stage) === v ? 'selected' : ''}>${v || 'None'}</option>`).join('')}</select></label>
             ${fieldRow('docNumber', 'Document Number')}${fieldRow('docType', 'Document Type')}
             ${fieldRow('designNumber', 'Design Number')}${fieldRow('designName', 'Design Name')}
             ${fieldRow('bankSize', 'Rack Size')}${fieldRow('bankWeight', 'Rack Weight')}
@@ -3735,6 +3737,33 @@ async function renderSheetPage(id, copy) {
     toast(`Sheet ${n} added: an exact copy. Change it on its own (another rack, notes, title block).`);
     location.hash = `#/sheet/${id}/${copy + 1}`;
   };
+  /* ---- the routing page (AYK DWG2600 sheet 4, Dec 2026): the whole rack wired again as the last
+     sheet, headed "Wiring Diagram - Note", with AYK's note on routing and tightening and the three
+     callouts AYK uses ("On the top of / On the side of / Under the cable brackets") placed under
+     the rack for the engineer to drag onto the typical cable runs and copy for the others ---- */
+  const addRouting = async () => {
+    await save();
+    const src = JSON.parse(JSON.stringify(cad.sheet || {}));
+    delete src.name;
+    src.routing = true;
+    src.pages = { count: 1, of: {}, notes: {} };
+    src.fields = Object.assign({}, src.fields || {});
+    src.fields.heading = 'Wiring Diagram - Note: ' + (src.fields.designName || project.name);
+    src.edits = Object.assign({}, src.edits || {});
+    const b = model().bounds, x0 = P.X(b.minX), x1 = P.X(b.maxX), yb = Math.max(62, P.Y(b.minY));
+    const r1 = v => Math.round(v * 10) / 10;
+    const calls = ['On the top of the cable brackets', 'On the side of the cable brackets', 'Under the cable brackets'].map((t, i) => {
+      const hx = x0 + (x1 - x0) * (0.3 + 0.25 * i);
+      return { id: newId(), page: 1, kind: 'arrow', style: 'callout', x: r1(hx - 8), y: r1(yb - 10 - i * 4), x2: r1(hx), y2: r1(yb + 2), text: t, size: 2.6 };
+    });
+    const note = { id: newId(), page: 1, kind: 'text', x: 16, y: r1(Math.max(70, yb - 6)), size: 3.6, text: 'NOTE: This page describes the proper\nrouting and tightening of the power\ncables and communication cables.' };
+    src.edits.added = [note].concat(calls);
+    cad.sheetCopies.push(src);
+    project.updated_at = new Date().toISOString();
+    try { await localPutProject(project); } catch (e) { say('Could not save: ' + e.message, 'warn'); return; }
+    toast('Routing page added as the last sheet. Drag each callout onto a typical cable run; copy one for more.');
+    location.hash = `#/sheet/${id}/${cad.sheetCopies.length}`;
+  };
   /* go to a sheet of the rack by its place in the list: [doc, page] */
   const goSheet = (d, k) => {
     if (d === copy) { page = k; render(); return; }
@@ -3759,7 +3788,8 @@ async function renderSheetPage(id, copy) {
     $('sh-pages').innerHTML = `
       <div class="sh-page-tabs">${all.map((x, i) => `<button class="btn btn-sm ${i === at ? 'btn-primary' : 'btn-ghost'}" data-all-go="${i}">Sheet ${x[2]}</button>`).join('')}
         <button class="btn btn-ghost btn-sm" id="sh-dup" title="Add an exact copy of this sheet as the next sheet">${n > 1 ? `Duplicate sheets ${num(1)}–${num(n)}` : `Duplicate sheet ${num(1)}`}</button>
-        <button class="btn btn-ghost btn-sm" id="sh-page-add" title="Add a sheet that wires only the strings you give it; the others are fenced in purple">+ Split strings</button></div>
+        <button class="btn btn-ghost btn-sm" id="sh-page-add" title="Add a sheet that wires only the strings you give it; the others are fenced in purple">+ Split strings</button>
+        ${(cad.sheetCopies || []).some(c => c && c.routing) ? '' : '<button class="btn btn-ghost btn-sm" id="sh-route" title="Add the routing page (AYK DWG2600 sheet 4) as the last sheet: the rack wired again with notes on where each cable is tied (on the top of, on the side of, under the cable brackets)">+ Routing page</button>'}</div>
       ${copy ? `<p class="muted small">Sheet${n > 1 ? `s ${num(1)}–${num(n)} are a copy` : ` ${num(1)} is a copy`}: change it on its own. <button class="btn btn-ghost btn-xs" id="sh-copy-del">Delete this copy</button></p>` : ''}
       ${n > 1 ? `<table class="sh-page-table"><thead><tr><th>String</th><th>Wired on</th></tr></thead><tbody>${wiring.strings.map(s => `<tr><td>${esc(s.name)}</td><td><select data-page-of="${esc(s.name)}">${Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${pg.of[s.name] === i + 1 ? 'selected' : ''}>Sheet ${num(i + 1)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
         ${away.length ? `<h4>Notes on sheet ${num(page)}</h4>${away.map(w => `<label class="sh-field sh-see"><span>${esc(w.names.join(', '))} (sheet ${num(w.k)})</span><textarea rows="2" data-see="${w.key}" placeholder="Please see sheet ${num(w.k)}, ${esc(w.names.join(' & '))}, for wiring connections.">${esc((st.pages.notes || {})[w.key] || '')}</textarea></label>`).join('')}<p class="muted small">Leave a note empty for AYK's wording. Drag a note on the sheet to move it.</p>` : ''}
@@ -3769,6 +3799,7 @@ async function renderSheetPage(id, copy) {
     document.querySelectorAll('[data-all-go]').forEach(b => b.onclick = () => { const x = all[+b.dataset.allGo]; if (x) goSheet(x[0], x[1]); });
     if ($('sh-page')) $('sh-page').onchange = e => { const x = all[+e.target.value]; if (x) goSheet(x[0], x[1]); };
     $('sh-dup').onclick = duplicate;
+    if ($('sh-route')) $('sh-route').onclick = addRouting;
     if ($('sh-copy-del')) $('sh-copy-del').onclick = async () => {
       if (!confirm(`Delete ${n > 1 ? `sheets ${num(1)}–${num(n)}` : `sheet ${num(1)}`}? This copy (its racks, notes and moves) is deleted for good; the other sheets are not touched.`)) return;
       cad.sheetCopies.splice(copy - 1, 1);
@@ -3993,7 +4024,7 @@ async function renderSheetPage(id, copy) {
   };
   /* how a cable is drawn: the engineer's choice, else as planned */
   if (!st.edits.kinds) st.edits.kinds = {};
-  const typeOf = cab => st.edits.kinds[cab.id] || (cab.curve ? 'curved' : cab.pts.length <= 2 ? 'straight' : 'bent');
+  const typeOf = cab => sheetCableKind(st.edits, cab);
   /* a smooth curve between two ends, bowed sideways by `off` (drawing units, signed) */
   const bulge = (a, b, off) => {
     const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
@@ -4014,7 +4045,7 @@ async function renderSheetPage(id, copy) {
     const dx = b[0] - a[0], dy = b[1] - a[1], span = Math.hypot(dx, dy) || 1;
     if (k === 'straight') return [a, b];
     if (k === 'curved') return cab.curve ? cab.pts.map(p => p.slice()) : bulge(a, b, (Math.abs(dx) >= Math.abs(dy) ? -1 : 1) * Math.sign(dx || 1) * span * 0.18);
-    /* bent: the planned right-angle route, else one step out and back beside the line */
+    /* bent or rounded: the planned route, else one step out and back beside the line */
     if (!cab.curve && cab.pts.length > 2) return cab.pts.map(p => p.slice());
     if (Math.abs(dx) >= Math.abs(dy)) { const y = Math.min(a[1], b[1]) - span * 0.12; return [a, [a[0], y], [b[0], y], b]; }
     const x = Math.max(a[0], b[0]) + span * 0.12;
@@ -4039,7 +4070,7 @@ async function renderSheetPage(id, copy) {
   const DEFAULT_WORDS = { notes: SHEET_NOTE_TEXT, ground: 'Grounding Point\n(Note1)', note2: 'Note 2' };
   const addedOf = id => (st.edits.added || []).find(a => a.id === id);
   const itemExists = id => !!addedOf(id) || !!$('sh-g').querySelector(`[data-edit="${CSS.escape(id)}"]`) || !!(st.edits.hidden || {})[id];
-  const nameOf = id => id === 'notes' ? 'Notes' : id === 'ground' ? 'Grounding Point label' : id === 'note2' ? 'Note 2 label'
+  const nameOf = id => id === 'notes' ? 'Notes' : id === 'heading' ? 'Heading' : id === 'heading:stage' ? 'Stage (For Review …)' : id === 'ground' ? 'Grounding Point label' : id === 'note2' ? 'Note 2 label'
     : /^legend:/.test(id) ? 'Legend line' : /^see:/.test(id) ? '"Please see sheet" note' : /^rack:/.test(id) ? 'Rack name'
     : /^part:/.test(id) ? 'SSC / MSM name' : addedOf(id) ? { text: 'Added text', box: 'Added box', line: 'Added line', arrow: 'Arrow', part: 'Part drawing', pline: 'Polyline', circle: 'Circle', arc: 'Arc', dim: 'Dimension', leader: 'Leader', table: 'Table' }[addedOf(id).kind] : 'Module label';
   /* the words now shown: the engineer's, else the sheet's own */
@@ -4168,7 +4199,7 @@ async function renderSheetPage(id, copy) {
     else if (kind === 'ground') { const o = st.edits.ground || [0, 0]; st.edits.ground = [o[0] + dx, o[1] + dy]; }
   }
   /* the notes block and the legend box (every legend line moves the whole box, once per move) */
-  const fixedKey = id => id === 'notes' ? 'notes' : /^legend:/.test(id) ? 'legend' : null;
+  const fixedKey = id => id === 'notes' ? 'notes' : /^legend:/.test(id) ? 'legend' : /^heading/.test(id) ? 'heading' : null;
   function moveFixed(id, dx, dy) {
     const k = fixedKey(id);
     if (!k || fixedMoved.has(k)) return;
@@ -4300,7 +4331,7 @@ async function renderSheetPage(id, copy) {
     } else if (eEl && !dEl && fixedKey(eEl.dataset.edit)) {
       /* the notes or a legend line: click to select, drag to move the notes block / legend box */
       const id = eEl.dataset.edit, k = fixedKey(id);
-      const els = Array.from($('sh-g').querySelectorAll(k === 'legend' ? '[data-edit^="legend:"]' : '[data-edit="notes"]'));
+      const els = Array.from($('sh-g').querySelectorAll(k === 'legend' ? '[data-edit^="legend:"]' : k === 'heading' ? '[data-edit^="heading"]' : '[data-edit="notes"]'));
       drag = { kind: 'multi', single: id, start: s0, ids: [id], els: els, t0: els.map(e => e.getAttribute('transform') || '') };
     } else if (eEl && !dEl) {
       drag = { kind: 'pick', id: eEl.dataset.edit };
@@ -4406,7 +4437,9 @@ async function renderSheetPage(id, copy) {
       if (drag.horiz) { p[i][1] += mv[1]; p[i + 1][1] += mv[1]; }
       else { p[i][0] += mv[0]; p[i + 1][0] += mv[0]; }
       drag.pts = p;
-      const pts = p.map(q => P.X(q[0]).toFixed(3) + ',' + P.Y(q[1]).toFixed(3)).join(' ');
+      /* a rounded cable keeps its rounded bends while it is pulled */
+      const shown = typeOf(drag.cab) === 'rounded' ? sheetRounded(p, 70 * (P.u || 1)) : p;
+      const pts = shown.map(q => P.X(q[0]).toFixed(3) + ',' + P.Y(q[1]).toFixed(3)).join(' ');
       svgEl.querySelectorAll(`[data-id="${CSS.escape(drag.cab.id)}"]`).forEach(el => el.setAttribute('points', pts));
       drag.moved = true;
     } else {
@@ -4473,7 +4506,7 @@ async function renderSheetPage(id, copy) {
       /* tidy: drop zero-length pieces and points in the middle of a straight run */
       const pts = d.kind === 'curve' ? d.pts : cadwClean(d.pts);
       st.edits.cables[d.cab.id] = pts.map(p => [keep(p[0]), keep(p[1])]);
-      if (d.toBent) st.edits.kinds[d.cab.id] = 'bent';
+      if (d.toBent) st.edits.kinds[d.cab.id] = sheetSscCable(d.cab) ? 'rounded' : 'bent';
       afterEdit(`${d.cab.id} moved.`, d.cab.id);
       return;
     }
@@ -4534,7 +4567,7 @@ async function renderSheetPage(id, copy) {
     if (!cab) return;
     ev.preventDefault();
     if (!ev.shiftKey) { openShape(cab, ev.clientX, ev.clientY); return; }
-    if (typeOf(cab) !== 'bent') { say('Bends can be added to a bent cable. Double-click it and choose Bent first.'); return; }
+    if (typeOf(cab) !== 'bent' && typeOf(cab) !== 'rounded') { say('Bends can be added to a bent or rounded cable. Double-click it and choose Bent or Rounded first.'); return; }
     const pts = (st.edits.cables[cab.id] || cab.pts).map(p => p.slice());
     const d = drawingPt(toSheet(ev));
     const i = nearestSeg(pts, d, 0, pts.length - 1);
@@ -4585,7 +4618,7 @@ async function renderSheetPage(id, copy) {
     const waysHtml = cab.ways && cab.ways.length ? `<p class="muted small">Send it another way (point at one to see it):</p><div class="sh-ways">${wayRows}</div>`
       : `<p class="muted small">No other ways stored for this cable. On the drawing page press <b>Draw the wiring again</b> (your numbering is kept), then come back.</p>`;
     const shapeHtml = `<p class="muted small">Draw this cable as:</p>
-      <div class="sh-shape-row">${[['straight', 'Straight'], ['bent', 'Bent'], ['curved', 'Curved']].map(([k, t]) =>
+      <div class="sh-shape-row">${[['straight', 'Straight'], ['bent', 'Bent'], ['rounded', 'Rounded'], ['curved', 'Curved']].map(([k, t]) =>
         `<button type="button" class="btn btn-sm ${k === now ? 'btn-primary' : 'btn-ghost'}" data-shape="${k}" aria-pressed="${k === now}">${t}</button>`).join('')}</div>`;
     pop.innerHTML = `<b>${esc(cab.id)}</b>${waysFirst ? waysHtml + shapeHtml : shapeHtml + waysHtml}`;
     document.body.appendChild(pop);
@@ -4596,7 +4629,7 @@ async function renderSheetPage(id, copy) {
       b.onclick = () => {
         closeShape(); preview(null);
         if (w.planned) { delete st.edits.cables[cab.id]; delete st.edits.kinds[cab.id]; }
-        else { st.edits.cables[cab.id] = w.pts.map(p => p.slice()); st.edits.kinds[cab.id] = w.curve ? 'curved' : w.pts.length <= 2 ? 'straight' : 'bent'; }
+        else { st.edits.cables[cab.id] = w.pts.map(p => p.slice()); st.edits.kinds[cab.id] = w.curve ? 'curved' : w.pts.length <= 2 ? 'straight' : sheetSscCable(cab) ? 'rounded' : 'bent'; }
         afterEdit(`${cab.id} now goes ${w.planned ? 'as planned' : 'way ' + b.dataset.way} (${metres(w.pts)}).`, cab.id);
       };
     });
@@ -4606,7 +4639,7 @@ async function renderSheetPage(id, copy) {
       const k = b.dataset.shape;
       closeShape();
       if (k === now) return;
-      const planned = cab.curve ? 'curved' : cab.pts.length <= 2 ? 'straight' : 'bent';
+      const planned = sheetPlannedKind(cab);
       if (k === planned) { delete st.edits.cables[cab.id]; delete st.edits.kinds[cab.id]; }
       else { st.edits.cables[cab.id] = shapeOf(cab, k); st.edits.kinds[cab.id] = k; }
       afterEdit(`${cab.id} is now ${k}.`, cab.id);

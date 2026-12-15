@@ -67,6 +67,23 @@ function checkPdf(bytes) {
   L.sheetDraw(svg, { bounds: bounds, jbs: jbs, parts: parts, wiring: wiring, settings: st, interactive: true });
   const out = svg.svg();
   ok('sheet SVG: 140 cables, each with its id for editing', (out.match(/class="sh-cable"/g) || []).length === 140);
+  /* AYK review (Dec 2026): a heading with the stage boxed under it; larger title block text */
+  ok('sheet: heading "Wiring Diagram: <design name>" and the stage FOR REVIEW', out.includes('>Wiring Diagram: 8x10_1MSM5SSC12A96AA<') && out.includes('>FOR REVIEW<'));
+  {
+    const s2 = L.sheetSettings({ fields: { heading: 'Wiring Diagram -:Bank1', stage: 'For Construction' } }, 'x');
+    const t2 = L.sheetSvgTarget(); L.sheetDraw(t2, { bounds: bounds, jbs: jbs, wiring: wiring, settings: s2 });
+    const s3 = L.sheetSettings({ fields: { stage: '' } }, 'x');
+    const t3 = L.sheetSvgTarget(); L.sheetDraw(t3, { bounds: bounds, jbs: jbs, wiring: wiring, settings: s3 });
+    ok('sheet: a typed heading and another stage; no stage box when none is chosen', t2.svg().includes('>Wiring Diagram -:Bank1<') && t2.svg().includes('>FOR CONSTRUCTION<') && !/FOR (REVIEW|APPROVAL|CONSTRUCTION)/.test(t3.svg()));
+  }
+  /* the cables at an SSC are drawn with rounded bends; module-to-module jumps keep their corners */
+  {
+    const nPts = id => { const m = out.match(new RegExp('<polyline points="([^"]*)"[^>]*data-id="' + id.replace(/[+\-→ ]/g, c => '\\' + (c === ' ' ? 's' : c)) + '"')) || out.match(new RegExp('data-id="' + id.replace(/[+]/g, '\\+') + '"[^>]*points="([^"]*)"')); return m ? m[1].trim().split(/\s+/).length : 0; };
+    const jbCab = wiring.cables.find(c => /B\+ → JB/.test(c.id) && c.pts.length > 2);
+    const jump = wiring.cables.find(c => / power$/.test(c.id) && c.pts.length > 2 && !c.curve);
+    ok('sheet: an SSC to junction box cable is drawn rounded (more points than its route)', jbCab && nPts(jbCab.id) > jbCab.pts.length, jbCab && nPts(jbCab.id) + ' vs ' + jbCab.pts.length);
+    ok('sheet: a module-to-module jump keeps its corners', !jump || nPts(jump.id) === jump.pts.length, jump && nPts(jump.id) + ' vs ' + jump.pts.length);
+  }
   ok('sheet SVG: 60 module labels S1-M1 …', (out.match(/>S\d-M\d+</g) || []).length === 60);
   ok('sheet SVG: blue and yellow plug leads on all 5 junction boxes', (out.match(/stroke="#0ea5e9"/g) || []).length >= 5 && (out.match(/stroke="#f2b600"/g) || []).length >= 5);
   ok('sheet SVG: plug leads labelled "Note 2" only (no Power PlugA / PlugB)', />Note 2</.test(out) && !/Power Plug/.test(out));
@@ -86,7 +103,7 @@ function checkPdf(bytes) {
   const cab = wiring.cables.find(c => c.pts.length > 3 && !c.curve);
   /* an edit keeps the cable's ends on their ports and moves the run between them */
   const moved = cab.pts.map((p, i) => i === 0 || i === cab.pts.length - 1 ? p.slice() : [p[0] + 50, p[1]]);
-  const st3 = L.sheetSettings({ edits: { cables: { [cab.id]: moved }, labels: { [wiring.strings[0].labels[0].id]: [3000, 1000] } } }, 'x');
+  const st3 = L.sheetSettings({ edits: { cables: { [cab.id]: moved }, kinds: { [cab.id]: 'bent' }, labels: { [wiring.strings[0].labels[0].id]: [3000, 1000] } } }, 'x');
   const svg3 = L.sheetSvgTarget();
   const P3 = L.sheetDraw(svg3, { bounds: bounds, jbs: jbs, wiring: wiring, settings: st3, interactive: true });
   const midX = P3.X(moved[1][0]).toFixed(3).replace(/\.?0+$/, '');
@@ -232,8 +249,12 @@ function checkPdf(bytes) {
     const [fromLeft] = L.sheetPlugLeads([jb], 2700, 1, up(950));
     const [fromRight] = L.sheetPlugLeads([jb], 2700, 1, up(1450));
     const [none] = L.sheetPlugLeads([jb], 2700, 1, []);
-    ok('Note 2 leads: a box cabled up the left tray: from its left end', fromLeft.left && fromLeft.a[2][0] === 1014 && fromLeft.b[2][0] === 994);
-    ok('Note 2 leads: a box cabled up the right tray, or not cabled: from its right end', !fromRight.left && fromRight.a[2][0] === 1386 && fromRight.b[2][0] === 1406 && !none.left);
+    const last = p => p[p.length - 1];
+    ok('Note 2 leads: a box cabled up the left tray: from its left end', fromLeft.left && last(fromLeft.a)[0] === 972 && last(fromLeft.b)[0] === 948);
+    ok('Note 2 leads: a box cabled up the right tray, or not cabled: from its right end', !fromRight.left && last(fromRight.a)[0] === 1428 && last(fromRight.b)[0] === 1452 && !none.left);
+    /* they leave from the box's end edge (AYK review, Dec 2026), with a jog on the way up, and never cross */
+    ok('Note 2 leads start on the box edge, between its top and bottom', [fromRight.a, fromRight.b].every(l => l[0][0] === 1400 && l[0][1] > 2300 && l[0][1] < 2380) && fromLeft.a[0][0] === 1000);
+    ok('Note 2 leads: A stays nearer the box than B all the way up', fromRight.a.every((p, i) => !i || p[0] < fromRight.b[i][0]) && fromRight.a.length === 5);
   }
   {
     /* a route moved by hand is dropped once the cable of that name joins other ports */

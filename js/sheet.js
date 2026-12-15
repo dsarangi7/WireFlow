@@ -32,12 +32,23 @@ function sheetWrap(text, size, width, bold) {
   return out;
 }
 
+/** The font size (at most `size`) at which `text` fits `width` mm: a long value in a narrow
+    title-block cell is set smaller instead of running over the lines. */
+function sheetFit(text, size, width, bold) {
+  const w = pdfTextWidth(String(text || ''), size, bold);
+  return w > width && w > 0 ? Math.max(1.2, size * width / w) : size;
+}
+const SHEET_STAGES = ['For Review', 'For Approval', 'For Construction'];
+
 function sheetDefaults(name) {
   const d = new Date();
   const date = d.getFullYear() + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + String(d.getDate()).padStart(2, '0');
   return {
     docNumber: '', docType: 'Wiring Diagram', designNumber: '', designName: name || '',
     bankSize: '', bankWeight: '', scale: 'auto', sheet: '1 OF 1',
+    /* the heading in the top-left corner (AYK DWG2595 / DWG2600): 'Wiring Diagram: <design name>'
+       unless typed, and the drawing's stage boxed under it */
+    heading: '', stage: 'For Review',
     revs: [{ rev: '0', date: date, desn: '', dran: '', chkd: '', states: '', notes: 'Initial Released' }],
   };
 }
@@ -265,10 +276,15 @@ function sheetPlugLeads(jbs, plugTop, u, cables) {
     const left = sheetJbFromLeft(j, cables);
     /* the right end's leads, mirrored onto the left end */
     const X = d => left ? j.x0 + d * u : j.x1 - d * u;
+    /* out of the box's end edge, a short slant away from it, up beside the box, a small jog
+       outward and on up (AYK review, Dec 2026: "should come out from the edge of the JB").
+       A leaves higher on the edge and stays nearer the box, B leaves lower and runs outside it,
+       so the two never cross. */
+    const h = j.y1 - j.y0, ya = j.y0 + h * 0.7, yb = j.y0 + h * 0.4;
     return {
       jb: j, left: left,
-      a: [[X(46), j.y0 + 18 * u], [X(14), j.y1 + 42 * u], [X(14), plugTop]],
-      b: [[X(26), j.y0 + 18 * u], [X(-6), j.y1 + 42 * u], [X(-6), plugTop]],
+      a: [[X(0), ya], [X(-12), ya + 6 * u], [X(-12), j.y1 + 30 * u], [X(-28), j.y1 + 50 * u], [X(-28), plugTop]],
+      b: [[X(0), yb], [X(-36), yb + 10 * u], [X(-36), j.y1 + 22 * u], [X(-52), j.y1 + 42 * u], [X(-52), plugTop]],
     };
   });
 }
@@ -408,14 +424,14 @@ function sheetFrame(doc, st, nStrings, logo, ia) {
   ['UNLESS OTHERWISE NOTED, THIS DOCUMENT', 'CONTAINS AYK POWER LTD. CONFIDENTIAL', 'INFORMATION. REPRODUCTION, USE, DISCLOSURE OR',
     'TRANSMITTAL OF ALL OR ANY PORTION OF THIS', 'DOCUMENT IS PROHIBITED, EXCEPT TO THE EXTENT', 'APPROVED BY AYK POWER LTD.. AYK POWER LTD.',
     'EXPRESSLY RESERVES ALL RIGHTS UNDER PATENTS,', 'TRADEMARKS, COPYRIGHTS AND TRADE SECRETS.', 'COPYRIGHT (C) 2023, AYK POWER LTD.']
-    .forEach((t, i) => doc.text(t, 114, 50 - i * 4.3, { size: 2.05 }));
+    .forEach((t, i) => doc.text(t, 114, 50.2 - i * 4.4, { size: 2.45 }));
   /* tolerances (fixed) */
-  doc.text('UNLESS OTHERWISE SPECIFIED', 200, 51, { size: 2.1 });
+  doc.text('UNLESS OTHERWISE SPECIFIED', 200, 50.8, { size: 2.4 });
   doc.line(198, 48.5, 250, 48.5, thin);
   ['DIMENSIONS ARE IN MM', 'TOLERANCES:', 'ANGULAR: ±0.5°', 'LINEAR', 'X        = ±0.5', 'X.X     = ±0.1', 'X.XX   = ±0.05']
-    .forEach((t, i) => doc.text(t, 200, 45 - i * 3.9, { size: 2.1 }));
+    .forEach((t, i) => doc.text(t, 200, 44.6 - i * 3.9, { size: 2.45 }));
   doc.line(198, 17, 250, 17, thin);
-  doc.text('DO NOT SCALE DRAWING', 224, 12.4, { size: 2.2, align: 'center' });
+  doc.text('DO NOT SCALE DRAWING', 224, 12.3, { size: 2.6, align: 'center' });
 
   /* title block: the editable part (revision rows + document fields) */
   const tb = { x0: 250, x1: 410, mid: 355 };
@@ -425,10 +441,10 @@ function sheetFrame(doc, st, nStrings, logo, ia) {
   const rowY = [55, 49.5, 44, 38.5, 33, 27.5];
   rowY.slice(1).forEach(y => doc.line(250, y, 355, y, thin));
   cols.slice(1, -1).forEach(x => doc.line(x, 27.5, x, 55, thin));
-  heads.forEach((h, i) => doc.text(h, (cols[i] + cols[i + 1]) / 2, 51.3, { size: 1.75, bold: true, align: 'center' }));
+  heads.forEach((h, i) => doc.text(h, (cols[i] + cols[i + 1]) / 2, 51.1, { size: sheetFit(h, 2.2, cols[i + 1] - cols[i] - 1, true), bold: true, align: 'center' }));
   (F.revs || []).slice(0, 4).forEach((r, ri) => {
     const vals = [r.rev, r.date, r.desn, r.dran, r.chkd, r.states, r.notes];
-    vals.forEach((v, i) => { if (v) doc.text(v, (cols[i] + cols[i + 1]) / 2, rowY[ri + 2] + 1.9, { size: 1.75, align: 'center' }); });
+    vals.forEach((v, i) => { if (v) doc.text(v, (cols[i] + cols[i + 1]) / 2, rowY[ri + 2] + 1.7, { size: sheetFit(v, 2.2, cols[i + 1] - cols[i] - 1), align: 'center' }); });
   });
   doc.line(250, 27.5, 355, 27.5, med);
   /* projection symbol, sheet size, bank size / weight, scale, sheet */
@@ -437,13 +453,13 @@ function sheetFrame(doc, st, nStrings, logo, ia) {
   doc.circle(259.5, 18.75, 3.6, thin).circle(259.5, 18.75, 1.6, thin);
   doc.line(254.5, 18.75, 264.5, 18.75, { w: 0.12 }).line(259.5, 13.75, 259.5, 23.75, { w: 0.12 });
   doc.poly([[266, 16.6], [266, 20.9], [274, 22.8], [274, 14.7]], { w: 0.18, close: true });
-  doc.text('A3', 283.5, 17.6, { size: 3, align: 'center' });
-  doc.text('Rack Size:', 292.5, 24.2, { size: 6 * SHEET_PT });
-  doc.text(F.bankSize || '', 307, 20.2, { size: 2.3, align: 'center', cls: 'tb-val' });
-  doc.text('Rack Weight:', 324.5, 24.2, { size: 6 * SHEET_PT });
-  doc.text(F.bankWeight || '', 339, 20.2, { size: 2.3, align: 'center' });
-  doc.text('SCALE: ' + (F.scaleText || ''), 292.5, 13, { size: 2.3 });
-  doc.text('SHEET ' + (F.sheetText || F.sheet || ''), 324.5, 13, { size: 2.3 });
+  doc.text('A3', 283.5, 17.2, { size: 3.8, align: 'center' });
+  doc.text('Rack Size:', 292.5, 24.3, { size: 2.3 });
+  doc.text(F.bankSize || '', 307, 20, { size: sheetFit(F.bankSize || '', 2.8, 30), align: 'center', cls: 'tb-val' });
+  doc.text('Rack Weight:', 324.5, 24.3, { size: 2.3 });
+  doc.text(F.bankWeight || '', 339, 20, { size: sheetFit(F.bankWeight || '', 2.8, 30), align: 'center' });
+  doc.text('SCALE: ' + (F.scaleText || ''), 292.5, 12.8, { size: 2.8 });
+  doc.text('SHEET ' + (F.sheetText || F.sheet || ''), 324.5, 12.8, { size: sheetFit('SHEET ' + (F.sheetText || F.sheet || ''), 2.8, 30) });
   /* company block (fixed logo + name) and document fields */
   doc.line(355, 45, 410, 45, thin).line(355, 37, 410, 37, thin).line(355, 29, 410, 29, thin).line(355, 21, 410, 21, thin);
   /* logo kept in proportion, as tall as the company cell allows */
@@ -451,8 +467,8 @@ function sheetFrame(doc, st, nStrings, logo, ia) {
     const lh = 8.4, lw = lh * logo.w / logo.h;
     doc.image(typeof doc.svg === 'function' ? logo.src : logo.bytes, logo.w, logo.h, 357.2, 45.8, lw, lh);
   }
-  doc.text('AYK POWER LTD.', 366.2, 48.4, { size: 3.3, color: '#1f2937' });
-  const field = (label, value, y) => { doc.text(label, 356.5, y, { size: 2.1 }); doc.text(value || '', 382.5, y - 4, { size: 2.6, align: 'center' }); };
+  doc.text('AYK POWER LTD.', 366.2, 48.2, { size: 3.8, color: '#1f2937' });
+  const field = (label, value, y) => { doc.text(label, 356.5, y, { size: 2.4 }); doc.text(value || '', 382.5, y - 4.4, { size: sheetFit(value || '', 3.2, 52), align: 'center' }); };
   field('Document Number:', F.docNumber, 42.6);
   field('Document Type:', F.docType, 34.6);
   field('Design Number:', F.designNumber, 26.6);
@@ -473,6 +489,21 @@ function sheetFrame(doc, st, nStrings, logo, ia) {
     doc.line(bx + 3, y + 0.9, bx + 10, y + 0.9, { w: 0.55, color: SHEET_COLORS[l[0]] });
     doc.text(l[1], bx + 12, y, sheetEd(ia, 'legend:' + l[0], { size: 2.55, bold: true }));
   });
+  /* the heading, top left (AYK DWG2595 "Wiring Diagram -:Bank1" over a boxed "FOR REVIEW"):
+     underlined, with the stage boxed in grey under it; both move together and can be hidden */
+  const [hx, hy] = off('heading');
+  const head = sheetWords(E, 'heading', F.heading || ('Wiring Diagram: ' + (F.designName || '')).trim());
+  if (head && !sheetHidden(E, 'heading')) {
+    const HS = 5.2, x = 16 + hx, y = 276 + hy, w = pdfTextWidth(head, HS);
+    doc.text(head, x, y, sheetEd(ia, 'heading', { size: HS }));
+    doc.line(x, y - 1.2, x + w, y - 1.2, { w: 0.3 });
+  }
+  const stage = sheetWords(E, 'heading:stage', F.stage == null ? 'For Review' : String(F.stage));
+  if (stage && !sheetHidden(E, 'heading:stage')) {
+    const SS = 6.2, x = 16 + hx, y = 264.5 + hy, w = pdfTextWidth(stage.toUpperCase(), SS);
+    doc.rect(x, y - 2, w + 3, SS + 2.6, { w: 0.35, color: '#9ca3af' });
+    doc.text(stage.toUpperCase(), x + 1.5, y, sheetEd(ia, 'heading:stage', { size: SS, color: '#6b7280' }));
+  }
   /* the two lines above the notes ("This Rack has N strings…", "The harness numbers…") were
      dropped at AYK's request (Nov 2026); Add text puts any such line back by hand */
 }
@@ -504,6 +535,40 @@ function sheetDropStaleEdits(edits, W, tol) {
     if (!ok) { delete edits.cables[id]; if (edits.kinds) delete edits.kinds[id]; gone.push(id); }
   }
   return gone;
+}
+
+/* ---------- how a cable is drawn ----------
+ * straight, bent (right-angle corners), rounded (the same route with cable-like bends) or curved.
+ * The cables at an SSC (B+/B- to the junction box, S-/S+ to the ends of its string, S/N comms)
+ * are drawn rounded unless the engineer chose otherwise: AYK's review (Dec 2026) found their
+ * square corners did not look like real cable runs. Module-to-module jumps stay as planned. */
+const SHEET_SSC_ENDS = /^(S|N|S\+|S−|S-|B\+|B−|B-)$/;
+function sheetSscCable(c) {
+  return !!c && (SHEET_SSC_ENDS.test(String(c.from || '').trim()) || SHEET_SSC_ENDS.test(String(c.to || '').trim()) || /→ JB/.test(c.id || ''));
+}
+/** The planned look of a cable (no edits). */
+function sheetPlannedKind(c) {
+  return c.curve ? 'curved' : c.pts.length <= 2 ? 'straight' : sheetSscCable(c) ? 'rounded' : 'bent';
+}
+function sheetCableKind(E, c) { return (E && E.kinds && E.kinds[c.id]) || sheetPlannedKind(c); }
+/** A route with its corners rounded: each corner is cut back by up to r (never more than half of
+    either side, so short steps stay tidy) and replaced by a smooth bend through the corner. */
+function sheetRounded(pts, r) {
+  if (!pts || pts.length < 3) return pts;
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = pts[i - 1], q = pts[i], n = pts[i + 1];
+    const l1 = Math.hypot(q[0] - p[0], q[1] - p[1]), l2 = Math.hypot(n[0] - q[0], n[1] - q[1]);
+    const d = Math.min(r, l1 / 2, l2 / 2);
+    if (!(d > 0)) { out.push(q); continue; }
+    const a = [q[0] + (p[0] - q[0]) * d / l1, q[1] + (p[1] - q[1]) * d / l1], b = [q[0] + (n[0] - q[0]) * d / l2, q[1] + (n[1] - q[1]) * d / l2];
+    for (let k = 0; k <= 8; k++) {
+      const t = k / 8, s = 1 - t;
+      out.push([s * s * a[0] + 2 * s * t * q[0] + t * t * b[0], s * s * a[1] + 2 * s * t * q[1] + t * t * b[1]]);
+    }
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
 }
 
 function sheetDraw(doc, model) {
@@ -561,7 +626,7 @@ function sheetDraw(doc, model) {
     const right = leads.slice().sort((a, b) => b.jb.x1 - a.jb.x1)[0];
     if (right) {
       const off = E.plugLabel || [-30, -2];
-      const ta = P.pt(right.a[2]), tb = P.pt(right.b[2]);
+      const ta = P.pt(right.a[right.a.length - 1]), tb = P.pt(right.b[right.b.length - 1]);
       const yB = tb[1] + off[1], yA = yB - 8;
       const xr = ta[0] + off[0];
       const arrow = (x1, y1, x2, y2, color) => {
@@ -588,7 +653,8 @@ function sheetDraw(doc, model) {
   for (const kind of ['comm', 'power']) {
     for (const c of W.cables) {
       if (c.kind !== kind || (c.ssc && !here(c.ssc))) continue;
-      const pts = (E.cables && E.cables[c.id]) || c.pts;
+      let pts = (E.cables && E.cables[c.id]) || c.pts;
+      if (sheetCableKind(E, c) === 'rounded') pts = sheetRounded(pts, 70 * u);
       doc.poly(pts.map(P.pt), { w: kind === 'power' ? 0.32 : 0.26, color: SHEET_COLORS[kind], dash: c.link && !linked.has(c.id) ? [1.6, 1.1] : null, id: ia ? c.id : null, cls: ia ? 'sh-cable' : null, hit: ia });
     }
   }
