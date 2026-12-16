@@ -1062,30 +1062,43 @@ function elecFrontsSheet(doc, setup, sh, b, ctx) {
   const jbv = ctx.view(setup.jbModel === 2 ? 'jb2' : 'jb4', 'front');
   const v = ctx.view('ssc', 'front');
   const bank = elecBankSscs(setup, b.id).map(c => c.name);
-  let jb = null;
+  /* one junction box shared by the sheet's SSCs, or one per SSC (setup.jbPerSsc, user 16 Dec 2026:
+     as many junction boxes as SSCs when every SSC has its own) */
+  const perSsc = !!setup.jbPerSsc && sh.items.length > 1;
+  const jbW = perSsc ? 96 : 136, jbH = jbW * 40 / 136;
+  const jbs = [];
   if (jbv) {
-    jb = elecPart(doc, 'part:jb', jbv, [112, 58, 136, 40], { nameSize: 2 });
-    elecPartTag(doc, 'Junction Box Front', jb.box, false, jb.list.map(p => p.x));
-    /* the customer's main power cables: one connection, at the right, on the 2-connector box;
-       both sides on the 4-connector box (AYK, 1 Dec 2026) */
-    const yA = jb.box[1] + jb.box[3] * 0.62, yB = jb.box[1] + jb.box[3] * 0.38;
-    const sides = [[jb.box[0], -1], [jb.box[0] + jb.box[2], 1]].filter(([, dir]) => setup.jbModel !== 2 || dir > 0);
-    for (const [sx, dir] of sides) {
-      for (const y of [yA, yB]) {
-        doc.poly([sx, y, sx + dir * 7, y, sx + dir * 8.5, y + 1.6, sx + dir * 10, y - 1.6, sx + dir * 11.5, y, sx + dir * 18, y], { color: ELEC_CABLES.bus.color, w: 0.4, dash: ELEC_CUST });
+    const at = perSsc ? sh.items.map((nm, k) => ({ name: nm, id: 'part:jb ' + nm, x: k ? 250 : 58 })) : [{ name: setup.jbPerSsc ? sh.items[0] : '', id: 'part:jb', x: 112 }];
+    for (const a of at) {
+      const jb = elecPart(doc, a.id, jbv, [a.x, 58, jbW, jbH], { nameSize: perSsc ? 1.6 : 2 });
+      elecPartTag(doc, (a.name ? a.name + ' ' : '') + 'Junction Box Front', jb.box, false, jb.list.map(p => p.x));
+      /* the customer's main power cables: one connection, at the right, on the 2-connector box;
+         both sides on the 4-connector box (AYK, 1 Dec 2026) */
+      const yA = jb.box[1] + jb.box[3] * 0.62, yB = jb.box[1] + jb.box[3] * 0.38;
+      const sides = [[jb.box[0], -1], [jb.box[0] + jb.box[2], 1]].filter(([, dir]) => setup.jbModel !== 2 || dir > 0);
+      for (const [sx, dir] of sides) {
+        for (const y of [yA, yB]) {
+          doc.poly([sx, y, sx + dir * 7, y, sx + dir * 8.5, y + 1.6, sx + dir * 10, y - 1.6, sx + dir * 11.5, y, sx + dir * 18, y], { color: ELEC_CABLES.bus.color, w: 0.4, dash: ELEC_CUST });
+        }
+        elecNoteBox(doc, 'To Customer', dir < 0 ? sx - 36 : sx + 19, (yA + yB) / 2 + 3, 17, { size: 2.2, align: 'center' });
       }
-      const t = elecNoteBox(doc, 'To Customer', dir < 0 ? sx - 36 : sx + 19, (yA + yB) / 2 + 3, 17, { size: 2.2, align: 'center' });
-      void t;
+      const plus = jb.list.filter(p => p.name === 'Bus+'), minus = jb.list.filter(p => p.name === 'Bus-');
+      jbs.push(Object.assign(jb, { pairs: plus.map((p, i) => ({ plus: p, minus: minus[i] })).filter(p => p.minus) }));
     }
     const note = elecNote(setup, 'junctionBox');
     /* the note points at the junction box (AYK feedback, 27 Nov 2026) */
-    if (note.trim()) {
+    if (note.trim() && jbs.length) {
       const nb = elecNoteBox(doc, note, 22, 48, 88, { size: 1.9, id: 'note:junctionBox' });
-      elecLeader(doc, nb, jb.box[0], jb.box[1] + jb.box[3] * 0.25);
+      elecLeader(doc, nb, jbs[0].box[0], jbs[0].box[1] + jbs[0].box[3] * 0.25);
     }
   }
-  /* SSC B+ / B- to the junction box: odd SSCs of the bank to the first Bus pair, even to the second */
-  const pairs = jb ? (() => { const plus = jb.list.filter(p => p.name === 'Bus+'), minus = jb.list.filter(p => p.name === 'Bus-'); return plus.map((p, i) => ({ plus: p, minus: minus[i] })).filter(p => p.minus); })() : [];
+  /* SSC B+ / B- to the junction box: shared, odd SSCs of the bank to the first Bus pair, even to
+     the second; one per SSC, each SSC to the first Bus pair of its own box */
+  const pairOf = (name, k) => {
+    if (perSsc) return jbs[k] && jbs[k].pairs[0] || null;
+    const pairs = jbs.length ? jbs[0].pairs : [];
+    return pairs.length ? (setup.jbPerSsc ? pairs[0] : pairs[bank.indexOf(name) % pairs.length]) : null;
+  };
   const mv = (ctx.cooling === 'liquid' && ctx.view('moduleLiquid', 'front')) || ctx.view('module', 'front');
   sh.items.forEach((name, k) => {
     const x0 = sh.items.length === 1 ? 30 + 100 : 30 + k * 200;
@@ -1097,7 +1110,7 @@ function elecFrontsSheet(doc, setup, sh, b, ctx) {
     const ref = elecNote(setup, 'sscFront');
     if (ref.trim()) elecNoteBox(doc, ref, d.box[0] - 2, 131.5 + pm[1] - (pk - 1) * 45, 42, { size: 1.8, id: 'note:sscFront' });
     if (mv) elecModuleChain(doc, mv, d, x0 + 108 + pm[0] + (pk - 1) * 60, (setup.sscs.find(c => c.name === name) || {}).modules, name, pm[1]);
-    const pair = pairs.length ? pairs[bank.indexOf(name) % pairs.length] : null;
+    const pair = pairOf(name, k);
     if (!pair) return;
     const bp = d.ports['B+'], bm = d.ports['B-'];
     const col = ELEC_CABLES.bus.color;

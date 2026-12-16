@@ -69,6 +69,15 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     const sh = L.elecLinks(s3).filter(l => l.to.name === 'SSC1' || l.from.name === 'SSC1');
     ok(sh.length && sh.every(l => l.link === 'inline') && L.elecLinks(s).filter(l => l.to.name === 'SSC2').every(l => l.link === 'harness'), 'SSC1 in another rack: all its leads inline; SSC2 stays AYK harness');
   }
+  /* junction boxes (user, 16 Dec 2026): one shared by the sheet's SSCs, or one per SSC */
+  {
+    const fr = L.elecSheets(s).find(x => x.kind === 'fronts' && x.items.length === 2);
+    const jbOf = st => { const g = [], bus = []; L.elecDraw({ pages: 1, newPage() { this.pages++; return this; }, poly(p, o) { if (o && /^bus:/.test(o.id || '')) bus.push(p); return this; }, line() { return this; }, rect() { return this; }, circle() { return this; }, text() { return this; }, group(open, o) { if (open) g.push(o.data.id); return this; } }, st, lib, {}, { only: fr.n, interactive: true }); return { jbs: g.filter(id => /^part:jb/.test(id)), ends: new Set(bus.map(p => Math.round(p[p.length - 2]))) }; };
+    const one = jbOf(s), each = jbOf(Object.assign(JSON.parse(JSON.stringify(s)), { jbPerSsc: true }));
+    ok(one.jbs.length === 1 && each.jbs.length === 2 && each.jbs.every(id => fr.items.some(n => id === 'part:jb ' + n)), `fronts sheet: one shared junction box, or one per SSC (${one.jbs} / ${each.jbs})`);
+    ok([...each.ends].some(x => x < 160) && [...each.ends].some(x => x > 240), 'one per SSC: each SSC\'s B+/B- run to its own junction box');
+    ok(/junction boxes and/.test(L.elecSheets(Object.assign({}, s, { jbPerSsc: true })).find(x => x.n === fr.n).title), 'the sheet title says junction boxes');
+  }
   /* the SSC and MSM inline connector ticks (user, 16 Dec 2026): off = AYK harness, no connector
      drawn at a lead's end; on = a connector at every end, also within one rack */
   {

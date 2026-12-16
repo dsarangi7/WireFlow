@@ -1956,6 +1956,8 @@ async function renderElecPage(id) {
         <ul class="el-options">${ELEC_OPTIONS.filter(o => !o.always).map(o => `<li><div><b>${esc(o.label)}</b><small>${esc(o.note)}</small></div>${yesNo('opt-' + o.id, setup.options[o.id])}</li>`).join('')}
           <li><div><b>Junction box</b><small>Drawn on the junction box and SSC front sheets (0.6/1 kV, 95 mm² to the customer)</small></div>
             <select id="el-jb" aria-label="Junction box"><option value="" ${[2, 4].includes(setup.jbModel) ? '' : 'selected'}>Choose…</option>${[2, 4].map(v => `<option value="${v}" ${setup.jbModel === v ? 'selected' : ''}>${v} Bus connectors</option>`).join('')}</select></li>
+          <li><div><b>Number of junction boxes</b><small>One per SSC: every SSC has its own junction box (as many junction boxes as SSCs). One shared: the two SSCs of a fronts sheet go to one junction box.</small></div>
+            <select id="el-jb-count" aria-label="Number of junction boxes"><option value="shared" ${setup.jbPerSsc ? '' : 'selected'}>One shared</option><option value="per-ssc" ${setup.jbPerSsc ? 'selected' : ''}>One per SSC</option></select></li>
         </ul>
       </section>
 
@@ -2084,6 +2086,7 @@ async function renderElecPage(id) {
     });
     document.getElementById('el-valves').onchange = e => { setup.valves = e.target.value === '' ? null : +e.target.value; changed(); };
     document.getElementById('el-jb').onchange = e => { setup.jbModel = e.target.value === '' ? null : +e.target.value; changed(); };
+    document.getElementById('el-jb-count').onchange = e => { setup.jbPerSsc = e.target.value === 'per-ssc'; changed(); };
     body.querySelectorAll('[data-sf]').forEach(inp => inp.onchange = () => {
       sheetInfo();
       setup.sheetInfo[inp.dataset.sf] = inp.value.trim();

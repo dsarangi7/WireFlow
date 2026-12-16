@@ -113,6 +113,7 @@ function elecNewSetup() {
     options: Object.fromEntries(ELEC_OPTIONS.map(o => [o.id, o.always ? true : null])),  // null = not answered yet
     valves: null,           // master valves (fire fighting) on this system: 0, 1 or 2
     jbModel: null,          // junction box front drawn: 2 or 4 Bus connectors (JUNCTION BOX2/4.dxf)
+    jbPerSsc: false,        // true: one junction box per SSC; false: one shared by the SSCs of a fronts sheet
     notes: {},              // the engineer's edits of the sheet notes (ELEC_NOTES ids); missing = AYK's text
     confirmed: false,
     source: null,           // how it was filled: { racks: [names], at }
@@ -214,7 +215,7 @@ function elecSheets(setup) {
       backs(f.sscs.map(c => c.name));
     }
     backs(elecUnpoweredSscs(setup, b).map(c => c.name));
-    pairs(sscs).forEach(g => add('fronts', `${b.name}: junction box and ${g.join(', ')} front`, b.id, g));
+    pairs(sscs).forEach(g => add('fronts', `${b.name}: junction ${setup.jbPerSsc && g.length > 1 ? 'boxes' : 'box'} and ${g.join(', ')} front`, b.id, g));
   }
   const total = sheets.length;
   sheets.forEach(s => { s.of = total; });
