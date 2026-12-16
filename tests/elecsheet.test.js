@@ -76,6 +76,14 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     const one = jbOf(s), each = jbOf(Object.assign(JSON.parse(JSON.stringify(s)), { jbPerSsc: true }));
     ok(one.jbs.length === 1 && each.jbs.length === 2 && each.jbs.every(id => fr.items.some(n => id === 'part:jb ' + n)), `fronts sheet: one shared junction box, or one per SSC (${one.jbs} / ${each.jbs})`);
     ok([...each.ends].some(x => x < 160) && [...each.ends].some(x => x > 240), 'one per SSC: each SSC\'s B+/B- run to its own junction box');
+    /* a B+ lead re-routed by hand to the shared box still reaches its own box after the change */
+    const busOf = st => { const out = {}; L.elecDraw({ pages: 1, newPage() { return this; }, poly(p, o) { if (o && /^bus:/.test(o.id || '')) out[o.id] = p; return this; }, line() { return this; }, rect() { return this; }, circle() { return this; }, text() { return this; } }, st, lib, {}, { only: fr.n }); return out; };
+    const per = Object.assign(JSON.parse(JSON.stringify(s)), { jbPerSsc: true });
+    const id = 'bus:' + fr.items[1] + ' B+', want = busOf(per)[id];
+    const hand = busOf(s)[id].slice(); hand[3] += 3; hand[5] += 3;   /* the engineer moved its lane up */
+    per.edits = { [L.elecSheetKey(fr)]: { path: { [id]: hand } } };
+    const got = busOf(per)[id];
+    ok(got[got.length - 2] === want[want.length - 2] && got[got.length - 1] === want[want.length - 1] && got[0] === want[0] && got[3] === hand[3], 'a hand-routed SSC B+ lead keeps its lane but ends on its own junction box\'s Bus+');
     ok(/junction boxes and/.test(L.elecSheets(Object.assign({}, s, { jbPerSsc: true })).find(x => x.n === fr.n).title), 'the sheet title says junction boxes');
   }
   /* the SSC and MSM inline connector ticks (user, 16 Dec 2026): off = AYK harness, no connector

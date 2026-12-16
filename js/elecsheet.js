@@ -103,6 +103,25 @@ function elecItem(doc, id, kind, text, draw, same) {
   return r;
 }
 
+/** A lead the engineer re-routed by hand keeps meeting its ports: its first point is put back
+    on the port it leaves, and (both: a lead between two ports, e.g. SSC B+ to the junction box)
+    its last point on the port it reaches, the next corner moved along so the legs stay square.
+    Without this a saved route kept running to where a port used to be (a part moved, or one
+    junction box per SSC chosen; user 16 Dec 2026). */
+function elecAnchorPath(q, fresh, both) {
+  const n = q.length, m = fresh.length;
+  if (n < 4 || m < 4) return q;
+  const fix = (i, j, x, y) => {   /* point i to (x, y); its neighbour j follows along their shared leg */
+    if (Math.abs(q[i] - x) < 1e-3 && Math.abs(q[i + 1] - y) < 1e-3) return;
+    if (Math.abs(q[i] - q[j]) < 1e-6) q[j] = x;           /* vertical leg */
+    else if (Math.abs(q[i + 1] - q[j + 1]) < 1e-6) q[j + 1] = y;   /* horizontal leg */
+    q[i] = x; q[i + 1] = y;
+  };
+  fix(0, 2, fresh[0], fresh[1]);
+  if (both) fix(n - 2, n - 4, fresh[m - 2], fresh[m - 1]);
+  return q;
+}
+
 /** Wraps a drawing target (pdfDoc, or the editor's SVG target) with one sheet's edits. */
 function elecEditTarget(inner, ed, interactive) {
   ed = ed || {};
@@ -155,7 +174,7 @@ function elecEditTarget(inner, ed, interactive) {
       let q = flat(p);
       if (o.id) {
         if (hide[o.id]) return api;
-        if (path[o.id]) q = path[o.id].slice();
+        if (path[o.id]) q = elecAnchorPath(path[o.id].slice(), q, !o.end && (o.ports || /^(bus|chain):/.test(o.id)));
         else if (/^stub:/.test(o.id)) { for (let i = 0; i < q.length; i += 2) { q[i] += dx; q[i + 1] += dy; } }   /* goes with its connector */
         else if (o.end && mv[o.end]) {
           /* its label was moved: the last leg follows */
@@ -977,7 +996,7 @@ function elecMsmSheet(doc, setup, b, sh, ctx) {
       if (!m || !q) continue;
       powerDropX = Math.min(powerDropX, q.x);
       const lane = pb === 'B' ? 163 : 156;
-      doc.poly([m.x, m.y - m.r, m.x, lane, q.x, lane, q.x, q.y + q.r], { color: m.color, w: 0.35, dash: elecDashOf(m), id: 'lead:' + m.text });
+      doc.poly([m.x, m.y - m.r, m.x, lane, q.x, lane, q.x, q.y + q.r], { color: m.color, w: 0.35, dash: elecDashOf(m), id: 'lead:' + m.text, ports: true });
     }
     const drops = acdpEnds.filter(e => /^power-/.test(e.cable) && !/^MSM/.test(e.port));
     elecDropLeads(doc, drops, 68);
