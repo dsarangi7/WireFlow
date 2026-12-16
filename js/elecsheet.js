@@ -440,6 +440,8 @@ function elecBreak(doc, x, y, color, dash) {
   doc.poly([x, y + 3, x, y + 1.2, x - 1.4, y + 0.4, x + 1.4, y - 0.4, x, y - 1.2, x, y - 3], { color: color, w: 0.35, dash: dash === undefined ? ELEC_CUST : dash });
 }
 
+/** True when a lead's end has an inline connector: every lead but an AYK harness one. */
+const elecHasPlug = e => !(e && e.link && e.link.link === 'harness');
 /** The end of a lead that leaves the sheet: its inline connector, and under it the label (reading upwards). */
 function elecEnd(doc, x, y, color, text, e) {
   /* the connector (with its name) and its words are two items, so the engineer can move the words
@@ -448,6 +450,12 @@ function elecEnd(doc, x, y, color, text, e) {
      drag its end to make it longer or shorter, and the words below follow */
   /* shorter (not under 4 mm) where the words below would otherwise run past the frame */
   const A = elecArrowSize();
+  /* an AYK harness all the way (same rack, or the engineer's tick off): no inline connector, the
+     lead ends at its arrow (user, 16 Dec 2026) */
+  if (!elecHasPlug(e)) return elecItem(doc, 'label:' + text, 'label', text, t => {
+    elecArrow(doc, x, y, t, /^From\b/i.test(String(t)));
+    return y - A.L;
+  });
   const stub = Math.max(4, Math.min(8, y - ELEC_PLUG.h - 1 - A.L - ELEC_FRAME - 1.5));
   const plugH = elecItem(doc, 'end:' + text, 'end', null, () => {
     const h = elecPlug(doc, x, y, e ? elecPlugName(e) : []);
@@ -631,7 +639,7 @@ const elecPlugRect = e => ({ x: e.endX - ELEC_PLUG.w / 2, y: e.endY - ELEC_PLUG.
 /** Frames the groups of connectors (lead ends with endX / endY); returns the leader targets:
     a frame per group of two or more, the connector itself for one on its own. */
 function elecPlugFrames(doc, ends, idBase) {
-  const list = ends.filter(e => e.endX != null).sort((a, b) => a.endX - b.endX);
+  const list = ends.filter(e => e.endX != null && elecHasPlug(e)).sort((a, b) => a.endX - b.endX);
   const groups = [];
   for (const e of list) {
     const g = groups[groups.length - 1], last = g && g[g.length - 1];
@@ -698,6 +706,8 @@ function elecAcIn(doc, ends, boxTop, setup) {
 /** The panel callout: TN0089 note and the rack's signal inter-connection panel. */
 function elecPanelNote(doc, setup, rack, x, top, w, plugs, size) {
   size = size || 1.9;
+  /* no inline connectors here (all AYK harness): no panel callout either */
+  if (Array.isArray(plugs) && !plugs.length) return { x: x, y: top, w: w, h: 0 };
   const n = elecNote(setup, 'panel');
   const b = n.trim() ? elecNoteBox(doc, n, x, top, w, { size: size, align: 'center', id: 'note:panel' }) : { x: x, y: top, w: w, h: 0 };
   const name = (rack ? elecNamed('Rack', rack) + ' ' : '') + 'Signal Inter Connection Panel';

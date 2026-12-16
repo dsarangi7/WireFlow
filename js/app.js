@@ -1890,10 +1890,13 @@ async function renderElecPage(id) {
         <label><input type="radio" name="${name}" value="no" ${v === false ? 'checked' : ''}> No</label></span>`;
     const src = setup.source && setup.source.racks && setup.source.racks.length
       ? `<p class="muted small">Names were read from the confirmed parts on ${esc(setup.source.racks.join(', '))}. Check each one.${setup.unconfirmedParts ? ` ${setup.unconfirmedParts} SSC/ACDP/MSM part${setup.unconfirmedParts === 1 ? ' was' : 's were'} not confirmed on the racks yet and ${setup.unconfirmedParts === 1 ? 'was' : 'were'} left out.` : ''}</p>` : '';
+    /* the inline connector ticks: on, off, or mixed (the racks decide, some each way) */
+    const tickState = list => list.length && list.every(Boolean) ? 'on' : list.some(Boolean) ? 'mixed' : 'off';
+    const sscInline = c => { const b = setup.banks.find(x => x.id === c.bank); return elecSscLink(c, b ? b.msm.rack : '') === 'inline'; };
     body.innerHTML = `
       <section class="el-card">
         <div class="el-card-head"><h2>Banks</h2><button class="btn btn-ghost btn-sm" id="el-add-bank">Add bank</button></div>
-        <p class="muted small">One bank per MSM; its model (3, 6 or 9 SSCs) sets the ports it has. Same rack = AYK supplies the whole harness; different racks = inline connector, with AYK's side drawn solid and the cable the customer makes dashed.</p>
+        <p class="muted small">One bank per MSM; its model (3, 6 or 9 SSCs) sets the ports it has. Same rack = AYK supplies the whole harness; different racks = inline connector, with AYK's side drawn solid and the cable the customer makes dashed. The Inline connectors ticks below each table decide it for you.</p>
         ${src}
         ${setup.banks.length ? `<div class="el-table-wrap"><table class="el-table">
           <thead><tr><th>Bank</th><th>MSM</th><th>MSM model</th><th>MSM rack</th><th>ACDPs and their racks <span class="muted">(click what each powers, up to 3 SSCs)</span></th><th>SSCs</th><th></th></tr></thead>
@@ -1907,6 +1910,10 @@ async function renderElecPage(id) {
             <td class="el-num">${elecBankSscs(setup, b.id).length}${ELEC_MSM_MODELS[b.msm.model] ? ' / ' + ELEC_MSM_MODELS[b.msm.model].sscs : ''}</td>
             <td><button class="btn btn-ghost btn-xs" data-del-bank="${esc(b.id)}" title="Remove this bank">×</button></td></tr>`).join('')}</tbody></table></div>`
           : '<div class="d-empty"><b>No banks yet</b><span>Add one bank for each MSM.</span></div>'}
+        ${setup.banks.length ? `<ul class="el-options">
+          <li><div><b>Inline connectors (MSM)</b><small>Ticked: the MSM power from its ACDP goes through inline connectors. Unticked: AYK harness all the way, no inline connectors (MSM and ACDP in one rack).${tickState(setup.banks.map(b => elecAcdps(b).some(a => elecMsmLink(b, a.rack) === 'inline'))) === 'mixed' ? ' Now: set by the racks, some banks each way.' : ''}</small></div>
+            <label class="el-tick"><input type="checkbox" id="el-msm-inline" data-tick="${tickState(setup.banks.map(b => elecAcdps(b).some(a => elecMsmLink(b, a.rack) === 'inline')))}" aria-label="MSM power through inline connectors"> Inline connectors</label></li>
+        </ul>` : ''}
       </section>
 
       <section class="el-card">
@@ -1926,6 +1933,10 @@ async function renderElecPage(id) {
             <td><button class="btn btn-ghost btn-xs" data-del-ssc="${esc(c.id)}" title="Remove this SSC">×</button></td></tr>`;
           }).join('')}</tbody></table></div>`
           : '<div class="d-empty"><b>No SSCs yet</b><span>Add every SSC of the system and choose its bank.</span></div>'}
+        ${setup.sscs.length ? `<ul class="el-options">
+          <li><div><b>Inline connectors (SSC)</b><small>Ticked: each SSC's cables to its MSM and ACDP (communication, E-stop, power) go through inline connectors. Unticked: AYK harness all the way, no inline connectors (everything in one rack).${tickState(setup.sscs.map(sscInline)) === 'mixed' ? ' Now: set by the racks, some SSCs each way.' : ''}</small></div>
+            <label class="el-tick"><input type="checkbox" id="el-ssc-inline" data-tick="${tickState(setup.sscs.map(sscInline))}" aria-label="SSC cables through inline connectors"> Inline connectors</label></li>
+        </ul>` : ''}
       </section>
 
       <section class="el-card">
@@ -2032,6 +2043,12 @@ async function renderElecPage(id) {
     });
     /* the master valves' inline connectors: one tick for every bank */
     document.getElementById('el-valve-inline').onchange = e => { setup.banks.forEach(b => { b.valveInline = e.target.checked; }); changed(); };
+    /* the MSM's and the SSCs' inline connectors: one tick each, for every bank / SSC (user, 16 Dec 2026) */
+    body.querySelectorAll('[data-tick]').forEach(t => { t.checked = t.dataset.tick === 'on'; t.indeterminate = t.dataset.tick === 'mixed'; });
+    const msmTick = document.getElementById('el-msm-inline');
+    if (msmTick) msmTick.onchange = e => { setup.banks.forEach(b => { b.msmInline = e.target.checked; }); changed(); };
+    const sscTick = document.getElementById('el-ssc-inline');
+    if (sscTick) sscTick.onchange = e => { setup.sscs.forEach(c => { c.inline = e.target.checked; }); changed(); };
     body.querySelectorAll('[data-ssc] [data-f]').forEach(inp => inp.onchange = () => {
       const c = setup.sscs.find(x => x.id === inp.closest('[data-ssc]').dataset.ssc);
       const f = inp.dataset.f;

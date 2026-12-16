@@ -80,8 +80,13 @@ eq(E.elecLinkKind('Rack 1', 'Rack 2'), 'inline', 'different racks');
 eq(E.elecLinkKind('Rack 1', ''), 'unknown', 'rack not given');
 /* the engineer's ticks (1 Dec 2026) win over the racks */
 eq(E.elecSscLink({ rack: '1' }, '1'), 'harness', 'not ticked: same rack, AYK harness');
-eq(E.elecSscLink({ rack: '1', inline: true }, '1'), 'harness', 'an old SSC tick is ignored: the racks decide');
-eq(E.elecSscLink({ rack: '2', inline: false }, '1'), 'inline', 'other rack: inline connector');
+eq(E.elecSscLink({ rack: '2' }, '1'), 'inline', 'not ticked: other rack, inline connector');
+eq(E.elecSscLink({ rack: '1', inline: true }, '1'), 'inline', 'SSC ticked: inline connectors although in one rack');
+eq(E.elecSscLink({ rack: '2', inline: false }, '1'), 'harness', 'SSC unticked: AYK harness although racks differ');
+eq(E.elecMsmLink({ msm: { rack: '1' } }, '1'), 'harness', 'MSM not ticked: same rack as its ACDP, AYK harness');
+eq(E.elecMsmLink({ msm: { rack: '2' } }, '1'), 'inline', 'MSM not ticked: other rack, inline connector');
+eq(E.elecMsmLink({ msm: { rack: '2' }, msmInline: false }, '1'), 'harness', 'MSM unticked: AYK harness');
+eq(E.elecMsmLink({ msm: { rack: '1' }, msmInline: true }, '1'), 'inline', 'MSM ticked: inline connectors');
 { const st = { sscs: [{ bank: 'b', rack: '1' }] }, b = { id: 'b', msm: { rack: '1' } };
   eq(E.elecValveInline(st, b), false, 'valves: MSM with its SSCs, no inline chain');
   eq(E.elecValveInline(st, Object.assign({}, b, { valveInline: true })), true, 'valves: ticked, inline chain');

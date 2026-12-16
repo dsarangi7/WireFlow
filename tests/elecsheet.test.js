@@ -69,6 +69,17 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     const sh = L.elecLinks(s3).filter(l => l.to.name === 'SSC1' || l.from.name === 'SSC1');
     ok(sh.length && sh.every(l => l.link === 'inline') && L.elecLinks(s).filter(l => l.to.name === 'SSC2').every(l => l.link === 'harness'), 'SSC1 in another rack: all its leads inline; SSC2 stays AYK harness');
   }
+  /* the SSC and MSM inline connector ticks (user, 16 Dec 2026): off = AYK harness, no connector
+     drawn at a lead's end; on = a connector at every end, also within one rack */
+  {
+    const plugsOf = st => { const g = []; L.elecDraw({ pages: 1, newPage() { this.pages++; return this; }, poly() { return this; }, line() { return this; }, rect() { return this; }, circle() { return this; }, text() { return this; }, group(open, o) { if (open) g.push(o.data.id); return this; } }, st, lib, {}, { interactive: true }); return g.filter(id => /^end:/.test(id)).length; };
+    const off = JSON.parse(JSON.stringify(s)), on = JSON.parse(JSON.stringify(s));
+    off.sscs.forEach(c => { c.inline = false; }); off.banks.forEach(b => { b.msmInline = false; });
+    on.sscs.forEach(c => { c.inline = true; }); on.banks.forEach(b => { b.msmInline = true; });
+    const nOff = plugsOf(off), nRacks = plugsOf(s), nOn = plugsOf(on);
+    ok(nOff === 0 && nRacks > 0 && nOn > nRacks, `ticks off: no inline connectors at the lead ends (${nOff}); by the racks ${nRacks}; ticks on ${nOn}`);
+    ok(L.elecLinks(off).filter(l => l.rule === 'msm-power').every(l => l.link === 'harness') && L.elecLinks(on).filter(l => l.rule === 'msm-power').every(l => l.link === 'inline'), 'the MSM tick sets the MSM power from its ACDP');
+  }
   /* the module front as AYK labels it (1 Dec 2026): S above N on the left, + above - on the right */
   {
     const mp = Object.fromEntries(lib.parts.find(p => p.id === 'module').views[0].ports.map(p => [p.name, p]));
@@ -214,8 +225,8 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   const groups = [];
   const withGroups = Object.assign({}, rec, { pages: 1, newPage() { this.pages++; return this; }, group(open, o) { if (open) groups.push(o.data); return this; } });
   s.edits = {}; L.elecDraw(withGroups, s, lib, { title: 'x' }, { only: msmSheet.n, interactive: true });
-  ok(groups.some(g => g.id === 'tag:MSM-1 Back') && groups.some(g => g.id === 'note:panel' || /^box:/.test(g.id)) && groups.some(g => /^end:To SSC1 CommP/.test(g.id)) && groups.some(g => /^label:To SSC1 CommP/.test(g.id)), 'the editor sees tags, notes, connectors and their labels as separate items');
-  ok(groups.some(g => g.id === 'part:msm' && g.kind === 'part') && groups.some(g => g.id === 'part:acdp') && groups.some(g => /^frame:comm/.test(g.id)) && groups.some(g => /^frame:estop/.test(g.id)) && groups.some(g => /^frame:acdp power/.test(g.id)), 'the MSM and ACDP are items, and each group of inline connectors has a frame (AYK review, 11 Dec 2026)');
+  ok(groups.some(g => g.id === 'tag:MSM-1 Back') && groups.some(g => g.id === 'note:panel' || /^box:/.test(g.id)) && groups.some(g => /^end:To /.test(g.id)) && groups.some(g => /^label:To SSC1 CommP/.test(g.id)), 'the editor sees tags, notes, connectors and their labels as separate items');
+  ok(groups.some(g => g.id === 'part:msm' && g.kind === 'part') && groups.some(g => g.id === 'part:acdp') && groups.some(g => /^frame:comm/.test(g.id)) && groups.some(g => /^frame:estop/.test(g.id)) && !groups.some(g => /^frame:acdp power/.test(g.id)), 'the MSM and ACDP are items, and each group of inline connectors has a frame (AYK review, 11 Dec 2026); ACDP1 powers SSC1-3 in its own rack: AYK harness, no connectors, no frame');
   /* a part moved or resized: its leads start from its ports where it now is */
   drawSheet({ [key]: { move: { 'part:msm': [12, -6] } } });
   const movedLead = calls.find(c => c[0] === 'poly' && c[2] && c[2].id === leadId)[3];
